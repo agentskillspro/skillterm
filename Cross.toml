@@ -1,0 +1,43 @@
+# Cross-compilation configuration for skillterm
+# See: https://github.com/cross-rs/cross
+
+[build.env]
+passthrough = [
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "CARGO_TERM_COLOR",
+]
+
+# Linux x86_64 (GNU libc)
+[target.x86_64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu:main"
+
+# Linux ARM64 (GNU libc)
+[target.aarch64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu:main"
+
+# Linux x86_64 (musl - fully static binary)
+[target.x86_64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-musl:main"
+
+# Linux ARM64 (musl - fully static binary)
+[target.aarch64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl:main"
+
+# Linux ARMv7 (for Raspberry Pi etc)
+[target.armv7-unknown-linux-gnueabihf]
+image = "ghcr.io/cross-rs/armv7-unknown-linux-gnueabihf:main"
+
+# Windows x86_64 (MSVC)
+# Note: Cross-compiling to Windows from Linux requires special setup
+# It's usually easier to build natively on Windows or use GitHub Actions
+[target.x86_64-pc-windows-msvc]
+# This target typically requires building on Windows
+
+# Windows x86_64 (GNU toolchain - alternative)
+[target.x86_64-pc-windows-gnu]
+image = "ghcr.io/cross-rs/x86_64-pc-windows-gnu:main"
+
+# FreeBSD x86_64
+[target.x86_64-unknown-freebsd]
+image = "ghcr.io/cross-rs/x86_64-unknown-freebsd:main"

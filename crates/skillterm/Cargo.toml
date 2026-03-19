@@ -1,0 +1,22 @@
+[package]
+name = "skillterm"
+description = "AI-powered CLI skill generator using Claude Code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "skillterm"
+path = "src/main.rs"
+
+[dependencies]
+skillterm-agent = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+dirs = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }

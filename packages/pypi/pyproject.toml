@@ -1,0 +1,58 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "skillterm"
+version = "0.1.0"
+description = "AI-powered CLI skill generator using Claude Code agents"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Neul Labs", email = "hello@neul-labs.com" }
+]
+keywords = ["cli", "ai", "claude", "completion", "shell", "terminal", "skills"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Rust",
+    "Topic :: Software Development",
+    "Topic :: System :: Shells",
+    "Topic :: Utilities",
+]
+requires-python = ">=3.8"
+
+[project.urls]
+Homepage = "https://github.com/neul-labs/skillterm"
+Repository = "https://github.com/neul-labs/skillterm"
+Documentation = "https://github.com/neul-labs/skillterm#readme"
+"Bug Tracker" = "https://github.com/neul-labs/skillterm/issues"
+
+[project.scripts]
+skillterm = "skillterm:main"
+
+[tool.maturin]
+# Build as a binary distribution (no Python bindings)
+bindings = "bin"
+# Path to Cargo.toml relative to this file
+manifest-path = "../../Cargo.toml"
+# Module name
+module-name = "skillterm"
+# Python source directory
+python-source = "."
+# Strip debug symbols for smaller binaries
+strip = true
+# Only include the skillterm binary
+include = ["../../target/release/skillterm"]

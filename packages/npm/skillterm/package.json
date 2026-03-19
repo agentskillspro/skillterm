@@ -1,0 +1,49 @@
+{
+  "name": "@skillterm/skillterm",
+  "version": "0.1.0",
+  "description": "AI-powered CLI skill generator using Claude Code agents",
+  "keywords": [
+    "cli",
+    "ai",
+    "claude",
+    "completion",
+    "shell",
+    "terminal",
+    "skills",
+    "agent"
+  ],
+  "homepage": "https://github.com/neul-labs/skillterm",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/neul-labs/skillterm.git"
+  },
+  "license": "MIT",
+  "author": "Neul Labs",
+  "bin": {
+    "skillterm": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "optionalDependencies": {
+    "@skillterm/skillterm-linux-x64": "0.1.0",
+    "@skillterm/skillterm-linux-arm64": "0.1.0",
+    "@skillterm/skillterm-darwin-x64": "0.1.0",
+    "@skillterm/skillterm-darwin-arm64": "0.1.0",
+    "@skillterm/skillterm-win32-x64": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
