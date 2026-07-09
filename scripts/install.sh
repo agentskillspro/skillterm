@@ -1,11 +1,11 @@
 #!/bin/sh
 # Skillterm installer script
-# Usage: curl -fsSL https://raw.githubusercontent.com/neul-labs/skillterm/main/scripts/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.sh | sh
 
 set -e
 
 # Configuration
-GITHUB_REPO="neul-labs/skillterm"
+GITHUB_REPO="claudeskillspro/skillterm"
 BINARY_NAME="skillterm"
 INSTALL_DIR="${SKILLTERM_INSTALL_DIR:-$HOME/.local/bin}"
 
@@ -293,13 +293,13 @@ ENVIRONMENT:
 
 Examples:
   # Install latest version
-  curl -fsSL https://get.skillterm.io | sh
+  curl -fsSL https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.sh | sh
 
   # Install specific version
-  curl -fsSL https://get.skillterm.io | sh -s -- -v v0.2.0
+  curl -fsSL https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.sh | sh -s -- -v v0.2.0
 
   # Install to custom directory
-  curl -fsSL https://get.skillterm.io | sh -s -- -d /usr/local/bin
+  curl -fsSL https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.sh | sh -s -- -d /usr/local/bin
 EOF
 }
 

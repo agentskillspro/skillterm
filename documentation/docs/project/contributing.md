@@ -28,7 +28,7 @@ skillterm/
 
 ```bash
 cargo build --workspace
-cargo install --path crates/skillterm-cli
+cargo install --path crates/skillterm
 ```
 
 ## Validating an agent setup

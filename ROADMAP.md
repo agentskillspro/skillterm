@@ -246,21 +246,21 @@ Updated skill-creator to capture:
 - `skillterm install gh:user/repo/skill`
 - No central service needed
 
-**Option B: First-party + GitHub (richer)**
-- skillterm.io registry service
-- Search, ratings, verified skills
-- GitHub as fallback
+**Option B: First-party + GitHub (richer) — chosen**
+- ClaudeSkillPro (CSP) registry service (`https://api.claudeskillspro.com`)
+- Search, verified seal, pruf quality scores, evals
+- GitHub as an optional secondary source
 
 ### 5.2 Core Crate: skillterm-registry
-- [ ] GitHub client (fetch skill from repo)
-- [ ] Optional: skillterm.io API client
+- [x] ClaudeSkillPro API client (search, get, download)
+- [ ] Optional: GitHub client (fetch skill from repo)
 
 ### 5.3 CLI Commands
-- [ ] `skillterm install <name>` or `skillterm install gh:user/repo`
-- [ ] `skillterm search <query>`
-- [ ] `skillterm publish` (if first-party registry)
+- [x] `skillterm install <slug>` (installs from ClaudeSkillPro)
+- [x] `skillterm search <query>`
+- [x] `skillterm show <slug> --registry`
 
-**Exit Criteria:** Can install skills from GitHub.
+**Exit Criteria:** Can install verified skills from ClaudeSkillPro.
 
 ---
 

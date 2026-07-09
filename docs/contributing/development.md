@@ -18,7 +18,7 @@ Set up your development environment for contributing to Skillterm.
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/skillterm/skillterm.git
+git clone https://github.com/claudeskillspro/skillterm.git
 cd skillterm
 ```
 
@@ -29,14 +29,14 @@ cd skillterm
 cargo build --workspace
 
 # Build release binary
-cargo build --release -p skillterm-cli
+cargo build --release -p skillterm
 ```
 
 ### Run
 
 ```bash
 # Run CLI (debug build)
-cargo run -p skillterm-cli -- --help
+cargo run -p skillterm -- --help
 
 # Run CLI (release build)
 ./target/release/skillterm --help
@@ -67,7 +67,7 @@ skillterm/
 │   ├── skillterm-web/        # Web scraping
 │   ├── skillterm-registry/   # Registry client
 │   ├── skillterm-shell/      # Shell integration
-│   └── skillterm-cli/        # CLI binary
+│   └── skillterm/        # CLI binary
 ├── shell/                    # Shell scripts
 ├── tests/                    # Integration tests
 └── docs/                     # Documentation
@@ -285,8 +285,8 @@ Settings (`.vscode/settings.json`):
 Use `RUST_LOG` for logging:
 
 ```bash
-RUST_LOG=debug cargo run -p skillterm-cli -- generate curl
-RUST_LOG=skillterm_llm=trace cargo run -p skillterm-cli -- generate curl
+RUST_LOG=debug cargo run -p skillterm -- generate curl
+RUST_LOG=skillterm_llm=trace cargo run -p skillterm -- generate curl
 ```
 
 ## Adding a New Provider
@@ -314,12 +314,12 @@ RUST_LOG=skillterm_llm=trace cargo run -p skillterm-cli -- generate curl
 
 1. Create command file:
    ```rust
-   // crates/skillterm-cli/src/commands/new_command.rs
+   // crates/skillterm/src/commands/new_command.rs
    ```
 
 2. Add to commands module:
    ```rust
-   // crates/skillterm-cli/src/commands/mod.rs
+   // crates/skillterm/src/commands/mod.rs
    pub mod new_command;
    ```
 
@@ -355,13 +355,13 @@ cargo doc --workspace --no-deps --open
 cargo build --release
 
 # Profile with flamegraph (requires cargo-flamegraph)
-cargo flamegraph -p skillterm-cli -- generate curl
+cargo flamegraph -p skillterm -- generate curl
 ```
 
 ## Getting Help
 
-- **Issues** - [GitHub Issues](https://github.com/skillterm/skillterm/issues)
-- **Discussions** - [GitHub Discussions](https://github.com/skillterm/skillterm/discussions)
+- **Issues** - [GitHub Issues](https://github.com/claudeskillspro/skillterm/issues)
+- **Discussions** - [GitHub Discussions](https://github.com/claudeskillspro/skillterm/discussions)
 
 ## Next Steps
 

@@ -118,8 +118,8 @@ timeout_secs = 120
 # Registry Settings
 #
 [registry]
-# Registry sources: skillterm.io, github
-sources = ["skillterm.io", "github"]
+# Registry sources: claudeskillspro, github
+sources = ["claudeskillspro", "github"]
 
 # Auto-sync installed skills for updates
 auto_sync = true
@@ -128,8 +128,8 @@ auto_sync = true
 sync_interval = 3600
 
 [registry.skillterm]
-# skillterm.io API URL
-url = "https://api.skillterm.io"
+# ClaudeSkillPro registry API URL
+url = "https://api.claudeskillspro.com"
 
 [registry.github]
 # GitHub token for private repos (optional)
@@ -227,7 +227,7 @@ Common options for all providers:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `sources` | array | `["skillterm.io", "github"]` | Registry sources |
+| `sources` | array | `["claudeskillspro", "github"]` | Registry sources |
 | `auto_sync` | bool | `true` | Auto-check for updates |
 | `sync_interval` | int | `3600` | Sync interval in seconds |
 

@@ -6,14 +6,14 @@ Share your skills with the community by publishing to the registry.
 
 | Destination | URL | Description |
 |-------------|-----|-------------|
-| skillterm.io | `https://skillterm.io` | Official registry |
+| ClaudeSkillPro | `https://www.claudeskillspro.com/marketplace` | Official registry |
 | GitHub | `gh:username/repo` | Git-based sharing |
 
-## Publishing to skillterm.io
+## Publishing to ClaudeSkillPro
 
 ### Prerequisites
 
-1. Create an account at [skillterm.io](https://skillterm.io)
+1. Create an account at [ClaudeSkillPro](https://www.claudeskillspro.com/marketplace)
 2. Authenticate with CLI
 
 ### Authentication
@@ -111,7 +111,7 @@ skillterm publish ./my-skill
 # Publishing my-skill@1.0.0...
 # Previous version: 0.9.0
 # ✓ Published successfully!
-# URL: https://skillterm.io/skills/my-skill
+# URL: https://www.claudeskillspro.com/marketplace/skills/my-skill
 ```
 
 ## Publishing to GitHub
@@ -231,7 +231,7 @@ skillterm install gh:username/my-skills/kubectl
 
 ## Updating Published Skills
 
-### On skillterm.io
+### On ClaudeSkillPro
 
 ```bash
 # Update version in SKILL.md
@@ -259,7 +259,7 @@ git push origin v1.1.0
 
 ## Unpublishing
 
-### From skillterm.io
+### From ClaudeSkillPro
 
 ```bash
 # Remove a skill (requires confirmation)

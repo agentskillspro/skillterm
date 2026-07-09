@@ -1,6 +1,7 @@
-//! skillterm - AI-powered CLI skill generator
+//! skillterm - agentic terminal assistant for Claude Agent Skills
 //!
-//! Generate comprehensive CLI documentation (skills) using Claude Code.
+//! Generate Claude Agent Skills (SKILL.md) from docs and man pages using
+//! Claude Code/Codex, and install verified skills from the ClaudeSkillPro registry.
 
 mod commands;
 mod skill;
@@ -11,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
 #[command(name = "skillterm")]
-#[command(version, about = "AI-powered CLI skill generator")]
+#[command(version, about = "Agentic terminal assistant that generates and installs Claude Agent Skills")]
 #[command(propagate_version = true)]
 struct Cli {
     /// Enable verbose output
@@ -81,12 +82,40 @@ enum Commands {
         skills_dir: Option<std::path::PathBuf>,
     },
 
-    /// Show details of a skill
+    /// Search the ClaudeSkillPro registry for skills
+    Search {
+        /// Search query (skill name, tool, or keywords)
+        query: String,
+
+        /// Filter by vertical (e.g. payments, devops)
+        #[arg(long)]
+        vertical: Option<String>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Install a skill from the ClaudeSkillPro registry
+    Install {
+        /// Slug of the skill to install (see `skillterm search`)
+        slug: String,
+
+        /// Skills directory (default: ~/.skillterm/skills)
+        #[arg(long)]
+        skills_dir: Option<std::path::PathBuf>,
+    },
+
+    /// Show details of a skill (local, or from the registry with --registry)
     Show {
-        /// Name of the skill to show
+        /// Name of the local skill, or registry slug with --registry
         name: String,
 
-        /// Also print SKILL.md content
+        /// Look the skill up in the ClaudeSkillPro registry instead of locally
+        #[arg(long)]
+        registry: bool,
+
+        /// Also print SKILL.md content (local skills only)
         #[arg(long)]
         content: bool,
 
@@ -181,13 +210,28 @@ async fn main() -> Result<()> {
         } => {
             commands::list::run(tag, json, skills_dir)?;
         }
+        Commands::Search {
+            query,
+            vertical,
+            json,
+        } => {
+            commands::registry::search(query, vertical, json).await?;
+        }
+        Commands::Install { slug, skills_dir } => {
+            commands::registry::install(slug, skills_dir).await?;
+        }
         Commands::Show {
             name,
+            registry,
             content,
             json,
             skills_dir,
         } => {
-            commands::show::run(name, content, json, skills_dir)?;
+            if registry {
+                commands::registry::show(name, json).await?;
+            } else {
+                commands::show::run(name, content, json, skills_dir)?;
+            }
         }
         Commands::Remove {
             name,

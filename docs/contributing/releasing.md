@@ -68,7 +68,7 @@ cargo clippy --workspace -- -D warnings
 cargo fmt --all -- --check
 
 # Build release binary
-cargo build --release -p skillterm-cli
+cargo build --release -p skillterm
 ```
 
 ### 5. Create PR
@@ -91,7 +91,7 @@ git push origin v1.2.0
 
 ### 7. Create GitHub Release
 
-1. Go to [Releases](https://github.com/skillterm/skillterm/releases)
+1. Go to [Releases](https://github.com/claudeskillspro/skillterm/releases)
 2. Click "Draft a new release"
 3. Select tag `v1.2.0`
 4. Title: `v1.2.0`
@@ -108,7 +108,7 @@ cargo publish -p skillterm-manpage
 cargo publish -p skillterm-web
 cargo publish -p skillterm-registry
 cargo publish -p skillterm-shell
-cargo publish -p skillterm-cli
+cargo publish -p skillterm
 ```
 
 ## Automated Releases
@@ -149,7 +149,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} -p skillterm-cli
+        run: cargo build --release --target ${{ matrix.target }} -p skillterm
 
       - name: Package
         run: |
@@ -211,21 +211,21 @@ Update Homebrew formula after release:
 # Formula/skillterm.rb
 class Skillterm < Formula
   desc "Intelligent CLI assistance powered by Claude skills"
-  homepage "https://github.com/skillterm/skillterm"
+  homepage "https://github.com/claudeskillspro/skillterm"
   version "1.2.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/skillterm/skillterm/releases/download/v1.2.0/skillterm-darwin-aarch64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v1.2.0/skillterm-darwin-aarch64.tar.gz"
       sha256 "..."
     else
-      url "https://github.com/skillterm/skillterm/releases/download/v1.2.0/skillterm-darwin-x86_64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v1.2.0/skillterm-darwin-x86_64.tar.gz"
       sha256 "..."
     end
   end
 
   on_linux do
-    url "https://github.com/skillterm/skillterm/releases/download/v1.2.0/skillterm-linux-x86_64.tar.gz"
+    url "https://github.com/claudeskillspro/skillterm/releases/download/v1.2.0/skillterm-linux-x86_64.tar.gz"
     sha256 "..."
   end
 
@@ -279,7 +279,7 @@ If a release has critical issues:
 
 1. **Yank from crates.io** (if published):
    ```bash
-   cargo yank --version 1.2.0 skillterm-cli
+   cargo yank --version 1.2.0 skillterm
    ```
 
 2. **Mark release as broken** on GitHub:
@@ -313,7 +313,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 - ...
 
-[Unreleased]: https://github.com/skillterm/skillterm/compare/v1.2.0...HEAD
-[1.2.0]: https://github.com/skillterm/skillterm/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/skillterm/skillterm/releases/tag/v1.1.0
+[Unreleased]: https://github.com/claudeskillspro/skillterm/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/claudeskillspro/skillterm/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/claudeskillspro/skillterm/releases/tag/v1.1.0
 ```

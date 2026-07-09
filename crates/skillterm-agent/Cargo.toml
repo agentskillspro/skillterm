@@ -1,9 +1,12 @@
 [package]
 name = "skillterm-agent"
-description = "Agent runtime for skillterm - executes headless Claude Code/Codex"
+description = "Agent runtime for skillterm - executes headless Claude Code/Codex to generate Claude Agent Skills."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
 
 [dependencies]
 tokio = { workspace = true }

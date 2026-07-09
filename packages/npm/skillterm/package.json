@@ -1,24 +1,23 @@
 {
-  "name": "@skillterm/skillterm",
+  "name": "@claudeskillspro/skillterm",
   "version": "0.1.0",
-  "description": "AI-powered CLI skill generator using Claude Code agents",
+  "description": "Agentic terminal assistant that generates Claude Agent Skills (SKILL.md) and installs verified skills from the ClaudeSkillPro registry.",
   "keywords": [
     "cli",
-    "ai",
     "claude",
-    "completion",
-    "shell",
-    "terminal",
     "skills",
-    "agent"
+    "agent",
+    "terminal",
+    "skill-md",
+    "claude-code"
   ],
-  "homepage": "https://github.com/neul-labs/skillterm",
+  "homepage": "https://skillterm.claudeskillspro.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/neul-labs/skillterm.git"
+    "url": "https://github.com/claudeskillspro/skillterm.git"
   },
   "license": "MIT",
-  "author": "Neul Labs",
+  "author": "ClaudeSkillPro <contact@claudeskillspro.com>",
   "bin": {
     "skillterm": "dist/index.js"
   },
@@ -33,11 +32,11 @@
     "prepublishOnly": "npm run build"
   },
   "optionalDependencies": {
-    "@skillterm/skillterm-linux-x64": "0.1.0",
-    "@skillterm/skillterm-linux-arm64": "0.1.0",
-    "@skillterm/skillterm-darwin-x64": "0.1.0",
-    "@skillterm/skillterm-darwin-arm64": "0.1.0",
-    "@skillterm/skillterm-win32-x64": "0.1.0"
+    "@claudeskillspro/skillterm-linux-x64": "0.1.0",
+    "@claudeskillspro/skillterm-linux-arm64": "0.1.0",
+    "@claudeskillspro/skillterm-darwin-x64": "0.1.0",
+    "@claudeskillspro/skillterm-darwin-arm64": "0.1.0",
+    "@claudeskillspro/skillterm-win32-x64": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Configuration
-GITHUB_REPO="neul-labs/skillterm"
+GITHUB_REPO="claudeskillspro/skillterm"
 TARGETS=(
     "x86_64-unknown-linux-gnu:linux-x86_64:tar.gz"
     "aarch64-unknown-linux-gnu:linux-arm64:tar.gz"
@@ -568,7 +568,7 @@ EOF
         cp "$formula" "$tap_dir/Formula/"
         cd "$tap_dir"
         git config user.name "Release Bot"
-        git config user.email "release@skillterm.io"
+        git config user.email "release@claudeskillspro.com"
         git add Formula/skillterm.rb
         git commit -m "Update skillterm to ${version}"
         git push
@@ -612,7 +612,7 @@ Environment:
   CARGO_REGISTRY_TOKEN  Required for crates.io publish
   PYPI_TOKEN            Required for PyPI publish
   GEM_HOST_API_KEY      Required for RubyGems publish
-  TAP_REPO              Homebrew tap repository (e.g., neul-labs/homebrew-tap)
+  TAP_REPO              Homebrew tap repository (e.g., claudeskillspro/homebrew-tap)
 
 Example:
   $0 patch                    # Release patch version

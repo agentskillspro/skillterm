@@ -1,5 +1,5 @@
 # Skillterm installer for Windows
-# Usage: irm https://raw.githubusercontent.com/neul-labs/skillterm/main/scripts/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.ps1 | iex
 # Or: .\install.ps1 [-Version <version>] [-InstallDir <path>] [-Force]
 
 [CmdletBinding()]
@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Faster downloads
 
 # Configuration
-$GithubRepo = "neul-labs/skillterm"
+$GithubRepo = "claudeskillspro/skillterm"
 $BinaryName = "skillterm.exe"
 
 # Set install directory

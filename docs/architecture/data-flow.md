@@ -344,7 +344,7 @@ Background synchronization of installed skills.
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 2. CHECK REGISTRY FOR UPDATES                                                │
 │                                                                              │
-│    POST https://api.skillterm.io/v1/skills/check-updates                    │
+│    POST https://api.claudeskillspro.com/v1/skills/check-updates              │
 │    Body: {                                                                   │
 │        "skills": [                                                           │
 │            { "name": "kubectl", "version": "1.0.0" },                       │
@@ -365,7 +365,7 @@ Background synchronization of installed skills.
 │                                                                              │
 │    For each update:                                                          │
 │                                                                              │
-│    GET https://api.skillterm.io/v1/skills/kubectl/1.1.0                     │
+│    GET https://api.claudeskillspro.com/v1/skills/kubectl/1.1.0               │
 │    Response: Skill bundle (tar.gz)                                          │
 │                                                                              │
 │    Extract to: ~/.skillterm/skills/kubectl/                                 │
@@ -416,7 +416,7 @@ Background synchronization of installed skills.
   "name": "kubectl",
   "version": "1.1.0",
   "source": "registry",
-  "source_url": "https://api.skillterm.io/v1/skills/kubectl",
+  "source_url": "https://api.claudeskillspro.com/v1/skills/kubectl",
   "installed_at": "2025-02-20T10:30:00Z",
   "updated_at": "2025-02-20T10:30:00Z",
   "checksum": "sha256:abc123..."

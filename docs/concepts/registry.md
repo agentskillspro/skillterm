@@ -1,10 +1,10 @@
 # Skill Registry
 
-The skill registry allows you to share and discover skills created by the community. Skillterm supports two registry sources: the official skillterm.io registry and GitHub-based repositories.
+The skill registry allows you to share and discover skills created by the community. Skillterm supports two registry sources: the official ClaudeSkillPro registry and GitHub-based repositories.
 
 ## Registry Sources
 
-### skillterm.io (First-Party)
+### ClaudeSkillPro (First-Party)
 
 The official skill registry with:
 - Curated, verified skills
@@ -26,15 +26,15 @@ Install skills directly from GitHub:
 ```toml
 [registry]
 # Enable registry sources
-sources = ["skillterm.io", "github"]
+sources = ["claudeskillspro", "github"]
 
 # Auto-sync installed skills
 auto_sync = true
 sync_interval = 3600  # seconds
 
-# skillterm.io settings
+# ClaudeSkillPro registry settings
 [registry.skillterm]
-url = "https://api.skillterm.io"
+url = "https://api.claudeskillspro.com"
 
 # GitHub settings
 [registry.github]
@@ -44,7 +44,7 @@ token = "${GITHUB_TOKEN}"
 
 ## Installing Skills
 
-### From skillterm.io
+### From ClaudeSkillPro
 
 ```bash
 # Search the registry
@@ -87,7 +87,7 @@ Examples:
 
 ## Publishing Skills
 
-### To skillterm.io
+### To ClaudeSkillPro
 
 1. **Create an account**
    ```bash
@@ -185,7 +185,7 @@ skillterm registry recent
 
 ## Skill Versioning
 
-Skills on skillterm.io support semantic versioning:
+Skills on ClaudeSkillPro support semantic versioning:
 
 ```bash
 # Install latest
@@ -233,7 +233,7 @@ skillterm update --check
 
 ## Authentication
 
-### skillterm.io
+### ClaudeSkillPro
 
 ```bash
 # Login (opens browser)
@@ -280,14 +280,14 @@ The local skill cache is always available, even without internet.
 ┌─────────────────────────────────────────────────────────────┐
 │  Registry Router                                             │
 │  - Check local cache first                                   │
-│  - Try skillterm.io                                          │
+│  - Try ClaudeSkillPro                                        │
 │  - Try GitHub if gh: prefix                                  │
 └──────────────────────────┬──────────────────────────────────┘
                            │
          ┌─────────────────┴─────────────────┐
          ▼                                   ▼
 ┌─────────────────┐               ┌─────────────────┐
-│  skillterm.io   │               │     GitHub      │
+│  ClaudeSkillPro │               │     GitHub      │
 │                 │               │                 │
 │  GET /skills/   │               │  GET /repos/    │
 │    kubectl      │               │  .../contents   │

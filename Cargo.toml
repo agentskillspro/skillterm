@@ -3,14 +3,19 @@ resolver = "2"
 members = [
     "crates/skillterm",
     "crates/skillterm-agent",
+    "crates/skillterm-registry",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/dipankar/skillterm"
-authors = ["Dipankar <dipankar@example.com>"]
+repository = "https://github.com/claudeskillspro/skillterm"
+homepage = "https://skillterm.claudeskillspro.com"
+authors = ["ClaudeSkillPro <contact@claudeskillspro.com>"]
+description = "Agentic terminal assistant that generates and installs verified Claude Agent Skills (SKILL.md)."
+keywords = ["cli", "claude", "skills", "agent", "terminal"]
+categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
 # Async runtime
@@ -28,6 +33,13 @@ clap = { version = "4.5", features = ["derive"] }
 thiserror = "2.0"
 anyhow = "1.0"
 
+# HTTP client (registry)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Skill bundle extraction (install command)
+flate2 = "1.0"
+tar = "0.4"
+
 # Paths and directories
 dirs = "6.0"
 
@@ -37,3 +49,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Internal crates
 skillterm-agent = { path = "crates/skillterm-agent" }
+skillterm-registry = { path = "crates/skillterm-registry" }

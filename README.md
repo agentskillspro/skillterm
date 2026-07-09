@@ -1,22 +1,24 @@
-# Skillterm
+# skillterm
 
-> Intelligent CLI assistance powered by Claude Code agents and skills
+> skillterm is an open-source agentic terminal assistant that generates Claude Agent Skills (SKILL.md) from your docs and man pages — and installs verified skills from the ClaudeSkillPro registry.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org/)
+[![Website](https://img.shields.io/badge/site-skillterm.claudeskillspro.com-6e56cf.svg)](https://skillterm.claudeskillspro.com)
 
-Skillterm transforms your terminal into an intelligent assistant. It uses **Claude Code or Codex as an agent runtime** to automatically generate skills from man pages, web documentation, and SaaS APIs - giving you contextual CLI help on demand.
+**skillterm** is an AI terminal assistant and CLI copilot. It uses **Claude Code or Codex as an agent runtime** to automatically generate Agent Skills (`SKILL.md`) from man pages, web documentation, and SaaS APIs — then lets you install verified, benchmarked skills straight from the ClaudeSkillPro marketplace. Author skills locally, validate them, and pull down the ones the community already trusts, all from your terminal.
+
+Keywords: *AI terminal assistant, CLI copilot, generate SKILL.md, Claude Code CLI, agentic terminal, install claude skills.*
 
 ## Key Innovation: Agent-Based Architecture
 
-Unlike traditional LLM integrations that just make API calls, Skillterm leverages full agent capabilities:
+Unlike traditional LLM integrations that just make API calls, skillterm leverages full agent capabilities:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │  Traditional: App → Prompt → LLM API → Parse Response → Result             │
 │  Limited: No tools, no web search, just text completion                    │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  Skillterm:  App → Claude Code/Codex (Headless) → Result                   │
+│  skillterm:  App → Claude Code/Codex (Headless) → Result                   │
 │                         ├── WebSearch (find docs)                          │
 │                         ├── WebFetch (read docs)                           │
 │                         ├── Bash (man pages, --help)                       │
@@ -28,11 +30,11 @@ Unlike traditional LLM integrations that just make API calls, Skillterm leverage
 
 ## Features
 
-- **Agent-powered generation** - Uses Claude Code/Codex with web search, bash, and file access
+- **Agent-powered generation** - Uses Claude Code/Codex with web search, bash, and file access to generate `SKILL.md`
 - **Bootstrap skills** - Meta-skills teach the agent how to generate skills
 - **Dynamic SaaS detection** - Agent searches web to identify and document SaaS CLIs
 - **Tab-triggered assistance** - Integrates with zsh, bash, and fish completion
-- **Skill registry** - Share skills via skillterm.io or GitHub repos
+- **ClaudeSkillPro registry** - Search, show, and install verified skills from the CSP marketplace
 - **Offline capable** - Cached skills work without internet
 
 ## Quick Start
@@ -55,10 +57,13 @@ npm install -g @openai/codex
 # From crates.io
 cargo install skillterm
 
+# From npm
+npx @claudeskillspro/skillterm --help
+
 # From source
-git clone https://github.com/skillterm/skillterm
+git clone https://github.com/claudeskillspro/skillterm
 cd skillterm
-cargo install --path crates/skillterm-cli
+cargo install --path crates/skillterm
 ```
 
 ### Shell Setup
@@ -93,9 +98,43 @@ skillterm generate kubectl
 # Generate a SaaS skill - agent detects SaaS, fetches official docs
 skillterm generate stripe
 
-# Use tab completion with your new skills
-kubectl get <TAB>
+# Search the ClaudeSkillPro registry and install a verified skill
+skillterm search stripe
+skillterm install stripe-refunds
 ```
+
+## Registry
+
+skillterm is the terminal front-door to the **ClaudeSkillPro (CSP) registry** — the place to discover, vet, and install Agent Skills. skillterm authors skills locally and installs verified ones from ClaudeSkillPro.
+
+```bash
+# Search the marketplace (compact table: name, vertical, price, trust badge)
+skillterm search "postgres backups"
+skillterm search stripe --vertical payments
+
+# Inspect a skill: verified seal, pruf quality score, eval score
+skillterm show stripe-refunds --registry
+
+# Install a skill into ~/.skillterm/skills (paid skills print a purchase link)
+skillterm install stripe-refunds
+```
+
+- The registry base URL defaults to `https://api.claudeskillspro.com` and can be overridden with the `SKILLTERM_REGISTRY_URL` environment variable.
+- Free skills install directly. **Paid skills** without an entitlement return a clear message with a purchase link (`https://www.claudeskillspro.com/marketplace/<slug>`).
+- Each registry skill carries a **✓ CSP Verified** seal, a **pruf quality score** (0–100), and an optional **eval score** from the ClaudeSkillPro benchmarks.
+
+Skills you author with skillterm can be validated with **[pruf](https://pruf.claudeskillspro.com)** (does the skill fire?) and security-scanned with **[kungfu](https://kungfu.claudeskillspro.com)** (is it safe? can I self-host?) before you publish them.
+
+### The confidence stack
+
+| Question | Tool | |
+|---|---|---|
+| Does the skill fire? | **[pruf](https://pruf.claudeskillspro.com)** | validation & tracing for `SKILL.md` |
+| Is it safe? Can I self-host? | **[kungfu](https://kungfu.claudeskillspro.com)** | security scanning + private skills server |
+| Which model should run it? | **[serum](https://serum.claudeskillspro.com)** | behavioral LLM testing & AQ scoring |
+| Does it produce good output? | **[ClaudeSkillPro](https://www.claudeskillspro.com/benchmarks)** | curated skill evals & benchmarks |
+
+**skillterm** is the terminal front-door of this stack: it authors skills and installs verified ones from ClaudeSkillPro.
 
 ## How It Works
 
@@ -106,7 +145,7 @@ kubectl get <TAB>
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  Skillterm CLI (Orchestrator)                                               │
+│  skillterm CLI (Orchestrator)                                               │
 │                                                                              │
 │  • Prepares agent task                                                      │
 │  • Loads bootstrap skills (skill-creator, saas-detector)                    │
@@ -136,7 +175,7 @@ kubectl get <TAB>
 
 ## Bootstrap Skills
 
-Skillterm ships with "meta-skills" that teach the agent how to work:
+skillterm ships with "meta-skills" that teach the agent how to work:
 
 | Skill | Purpose |
 |-------|---------|
@@ -147,7 +186,7 @@ These are loaded as context when the agent runs, ensuring consistent, high-quali
 
 ## Skills Format
 
-Skills are Claude-compatible markdown files:
+Skills are Claude-compatible markdown files (`SKILL.md`):
 
 ```yaml
 ---
@@ -162,19 +201,7 @@ description: |
 kubectl is the command-line tool for Kubernetes cluster management.
 
 ## Common Operations
-
-### View Resources
-```bash
-kubectl get pods                 # List pods
-kubectl get pods -A              # All namespaces
-kubectl describe pod <name>      # Details
-```
-
-### Debugging
-```bash
-kubectl logs <pod> -f            # Follow logs
-kubectl exec -it <pod> -- sh     # Shell in
-```
+...
 ```
 
 ## Configuration
@@ -200,7 +227,10 @@ auto_complete = true
 max_completions = 20
 
 [registry]
-sources = ["skillterm.io", "github"]
+# ClaudeSkillPro is the default registry; GitHub repos are an optional secondary source.
+sources = ["claudeskillspro", "github"]
+# Override the API base URL (or set SKILLTERM_REGISTRY_URL).
+url = "https://api.claudeskillspro.com"
 auto_sync = true
 ```
 
@@ -208,12 +238,15 @@ auto_sync = true
 
 | Command | Description |
 |---------|-------------|
-| `skillterm generate <cmd>` | Generate skill using agent |
-| `skillterm complete <line>` | Handle shell tab completion |
-| `skillterm search <query>` | Search local and registry skills |
-| `skillterm install <name>` | Install skill from registry |
-| `skillterm publish [path]` | Publish skill to registry |
+| `skillterm generate <cmd>` | Generate a skill using the agent |
+| `skillterm search <query>` | Search the ClaudeSkillPro registry |
+| `skillterm show <slug> --registry` | Show registry skill details (verified, quality, eval score) |
+| `skillterm install <slug>` | Install a skill from ClaudeSkillPro |
 | `skillterm list` | List installed skills |
+| `skillterm show <name>` | Show a locally installed skill |
+| `skillterm remove <name>` | Remove an installed skill |
+| `skillterm migrate` | Migrate skills to the Agent Skills spec format |
+| `skillterm assist <input>` | Natural language → CLI command (shell integration) |
 | `skillterm init <shell>` | Output shell integration script |
 
 ## Documentation
@@ -229,15 +262,13 @@ auto_sync = true
 ```
 skillterm/
 ├── crates/
-│   ├── skillterm-cli/        # Main binary
-│   ├── skillterm-core/       # Skill parsing, types
+│   ├── skillterm/            # Main binary (CLI, commands, skill parsing)
 │   ├── skillterm-agent/      # Agent runtime (Claude Code, Codex)
-│   ├── skillterm-shell/      # Shell integration
-│   └── skillterm-registry/   # Registry client
+│   └── skillterm-registry/   # ClaudeSkillPro registry client
 ├── skills/                   # Bootstrap skills
 │   ├── skill-creator/        # Meta-skill for generating skills
 │   └── saas-detector/        # Meta-skill for SaaS identification
-├── shell/                    # Shell plugin scripts
+├── packages/                 # Distribution scaffolds (npm, homebrew, pypi, rubygems)
 └── docs/                     # Documentation
 ```
 
@@ -261,3 +292,7 @@ See [CONTRIBUTING.md](docs/contributing/development.md) for development setup an
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.
+
+---
+
+**skillterm** · [Micro-site](https://skillterm.claudeskillspro.com) · [ClaudeSkillPro Marketplace](https://www.claudeskillspro.com/marketplace) · Sibling tools: [pruf](https://pruf.claudeskillspro.com) · [kungfu](https://kungfu.claudeskillspro.com) · [serum](https://serum.claudeskillspro.com) · MIT licensed

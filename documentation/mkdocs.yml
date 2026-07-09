@@ -4,8 +4,8 @@ site_description: Intelligent CLI assistance powered by Claude Code agents and s
 docs_dir: docs
 site_dir: site
 
-repo_url: https://github.com/neul-labs/skillterm
-repo_name: neul-labs/skillterm
+repo_url: https://github.com/claudeskillspro/skillterm
+repo_name: claudeskillspro/skillterm
 edit_uri: edit/main/documentation/docs/
 
 theme:

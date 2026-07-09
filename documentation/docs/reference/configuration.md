@@ -25,7 +25,7 @@ auto_complete = true
 max_completions = 20
 
 [registry]
-sources = ["skillterm.io", "github"]
+sources = ["claudeskillspro", "github"]
 auto_sync = true
 ```
 
@@ -66,7 +66,7 @@ Toggles for which agent tools Skillterm will allow when constructing tasks.
 
 | Key          | Description                                                 |
 |--------------|-------------------------------------------------------------|
-| `sources`    | Ordered list of registry sources (`skillterm.io`, `github`) |
+| `sources`    | Ordered list of registry sources (`claudeskillspro`, `github`) |
 | `auto_sync`  | Sync the local cache automatically                          |
 
 ## Environment variables

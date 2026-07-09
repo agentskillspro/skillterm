@@ -19,26 +19,26 @@ cargo install skillterm
 ### From Source
 
 ```bash
-git clone https://github.com/skillterm/skillterm
+git clone https://github.com/claudeskillspro/skillterm
 cd skillterm
-cargo install --path crates/skillterm-cli
+cargo install --path crates/skillterm
 ```
 
 ### Pre-built Binaries
 
-Download from [GitHub Releases](https://github.com/skillterm/skillterm/releases):
+Download from [GitHub Releases](https://github.com/claudeskillspro/skillterm/releases):
 
 ```bash
 # Linux (x86_64)
-curl -L https://github.com/skillterm/skillterm/releases/latest/download/skillterm-linux-x86_64.tar.gz | tar xz
+curl -L https://github.com/claudeskillspro/skillterm/releases/latest/download/skillterm-linux-x86_64.tar.gz | tar xz
 sudo mv skillterm /usr/local/bin/
 
 # macOS (Apple Silicon)
-curl -L https://github.com/skillterm/skillterm/releases/latest/download/skillterm-darwin-aarch64.tar.gz | tar xz
+curl -L https://github.com/claudeskillspro/skillterm/releases/latest/download/skillterm-darwin-aarch64.tar.gz | tar xz
 sudo mv skillterm /usr/local/bin/
 
 # macOS (Intel)
-curl -L https://github.com/skillterm/skillterm/releases/latest/download/skillterm-darwin-x86_64.tar.gz | tar xz
+curl -L https://github.com/claudeskillspro/skillterm/releases/latest/download/skillterm-darwin-x86_64.tar.gz | tar xz
 sudo mv skillterm /usr/local/bin/
 ```
 

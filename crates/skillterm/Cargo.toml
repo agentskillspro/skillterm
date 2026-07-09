@@ -1,9 +1,15 @@
 [package]
 name = "skillterm"
-description = "AI-powered CLI skill generator using Claude Code"
+description = "Agentic terminal assistant that generates Claude Agent Skills (SKILL.md) from docs and man pages, and installs verified skills from the ClaudeSkillPro registry."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
 
 [[bin]]
 name = "skillterm"
@@ -11,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 skillterm-agent = { workspace = true }
+skillterm-registry = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
 dirs = { workspace = true }
@@ -20,3 +27,5 @@ tracing-subscriber = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }

@@ -1,25 +1,25 @@
 class Skillterm < Formula
-  desc "AI-powered CLI skill generator using Claude Code agents"
-  homepage "https://github.com/neul-labs/skillterm"
+  desc "Agentic terminal assistant that generates and installs Claude Agent Skills"
+  homepage "https://skillterm.claudeskillspro.com"
   version "0.1.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/neul-labs/skillterm/releases/download/v0.1.0/skillterm-darwin-arm64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v0.1.0/skillterm-darwin-arm64.tar.gz"
       sha256 "PLACEHOLDER_SHA256_DARWIN_ARM64"
     else
-      url "https://github.com/neul-labs/skillterm/releases/download/v0.1.0/skillterm-darwin-x86_64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v0.1.0/skillterm-darwin-x86_64.tar.gz"
       sha256 "PLACEHOLDER_SHA256_DARWIN_X86_64"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/neul-labs/skillterm/releases/download/v0.1.0/skillterm-linux-arm64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v0.1.0/skillterm-linux-arm64.tar.gz"
       sha256 "PLACEHOLDER_SHA256_LINUX_ARM64"
     else
-      url "https://github.com/neul-labs/skillterm/releases/download/v0.1.0/skillterm-linux-x86_64.tar.gz"
+      url "https://github.com/claudeskillspro/skillterm/releases/download/v0.1.0/skillterm-linux-x86_64.tar.gz"
       sha256 "PLACEHOLDER_SHA256_LINUX_X86_64"
     end
   end

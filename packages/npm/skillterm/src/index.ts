@@ -40,7 +40,7 @@ function getBinaryPath(): string {
     process.exit(1);
   }
 
-  const packageName = `@skillterm/skillterm-${platform}-${arch}`;
+  const packageName = `@claudeskillspro/skillterm-${platform}-${arch}`;
   const binaryName = process.platform === "win32" ? "skillterm.exe" : "skillterm";
 
   // Try to find the platform-specific package
@@ -72,7 +72,7 @@ function getBinaryPath(): string {
   console.error("");
   console.error("The platform-specific package may not have been installed correctly.");
   console.error("Try reinstalling:");
-  console.error("  npm uninstall @skillterm/skillterm && npm install @skillterm/skillterm");
+  console.error("  npm uninstall @claudeskillspro/skillterm && npm install @claudeskillspro/skillterm");
   console.error("");
   console.error("Or install skillterm directly via cargo:");
   console.error("  cargo install skillterm");

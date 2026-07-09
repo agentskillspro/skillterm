@@ -10,7 +10,7 @@ require "rbconfig"
 require "json"
 require "tmpdir"
 
-GITHUB_REPO = "neul-labs/skillterm"
+GITHUB_REPO = "claudeskillspro/skillterm"
 VERSION = "0.1.0"
 
 def log(message)

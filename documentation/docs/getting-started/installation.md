@@ -23,9 +23,9 @@ cargo install skillterm
 ### From source
 
 ```bash
-git clone https://github.com/skillterm/skillterm
+git clone https://github.com/claudeskillspro/skillterm
 cd skillterm
-cargo install --path crates/skillterm-cli
+cargo install --path crates/skillterm
 ```
 
 The workspace builds two crates:

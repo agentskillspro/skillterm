@@ -296,7 +296,7 @@ skillterm/
 │   │   └── codex.rs          # Codex headless integration
 │   ├── skillterm-shell/      # Shell integration
 │   ├── skillterm-registry/   # Registry client
-│   └── skillterm-cli/        # CLI binary
+│   └── skillterm/        # CLI binary
 ├── skills/                   # Bootstrap skills (shipped with binary)
 │   ├── skill-creator/
 │   └── saas-detector/
@@ -345,7 +345,7 @@ auto_complete = true
 max_completions = 20
 
 [registry]
-sources = ["skillterm.io", "github"]
+sources = ["claudeskillspro", "github"]
 auto_sync = true
 ```
 

@@ -45,11 +45,11 @@ Goals: share and install skills.
 Design decision still open between:
 
 - **GitHub-only** - `skillterm install gh:user/repo/skill`, no central service
-- **First-party + GitHub** - skillterm.io registry with search, ratings, verified skills, GitHub as fallback
+- **First-party + GitHub** - ClaudeSkillPro registry with search, ratings, verified skills, GitHub as fallback
 
 Planned work:
 
-- `skillterm-registry` crate (GitHub client; optional skillterm.io API client)
+- `skillterm-registry` crate (GitHub client; optional ClaudeSkillPro API client)
 - `skillterm install <name>` / `skillterm install gh:user/repo`
 - `skillterm search <query>`
 - `skillterm publish` (if first-party registry)

@@ -220,6 +220,10 @@ impl SkillMetadata {
     }
 
     /// Validate skill metadata according to Agent Skills spec
+    // Kept as public spec-validation API surface; exercised by unit tests and
+    // available to callers (e.g. lint/publish tooling) even if no command wires
+    // it yet. Pairs with pruf validation in the ClaudeSkillPro toolchain.
+    #[allow(dead_code)]
     pub fn validate(&self) -> Vec<String> {
         let mut warnings = Vec::new();
 
@@ -418,6 +422,9 @@ impl Skill {
     }
 
     /// Get truncated description for display
+    // Retained display helper for compact skill listings; not wired to a
+    // command path currently.
+    #[allow(dead_code)]
     pub fn short_description(&self) -> String {
         let desc = self.metadata.description.replace('\n', " ");
         if desc.len() > 60 {

@@ -18,7 +18,7 @@ skillterm/
 │   ├── skillterm-web/            # Web scraping and fetching
 │   ├── skillterm-registry/       # Registry client
 │   ├── skillterm-shell/          # Shell integration
-│   └── skillterm-cli/            # CLI binary
+│   └── skillterm/            # CLI binary
 │
 ├── shell/                        # Shell plugin scripts
 │   ├── skillterm.zsh
@@ -34,7 +34,7 @@ skillterm/
 
 ```
                     ┌─────────────────┐
-                    │  skillterm-cli  │
+                    │  skillterm  │
                     │    (binary)     │
                     └────────┬────────┘
                              │
@@ -328,12 +328,12 @@ pub trait CompletionHandler {
 
 ---
 
-### skillterm-cli
+### skillterm
 
 Main binary crate with CLI interface.
 
 ```
-skillterm-cli/
+skillterm/
 ├── Cargo.toml
 └── src/
     ├── main.rs
@@ -373,7 +373,7 @@ members = [
     "crates/skillterm-web",
     "crates/skillterm-registry",
     "crates/skillterm-shell",
-    "crates/skillterm-cli",
+    "crates/skillterm",
 ]
 
 [workspace.package]
@@ -381,7 +381,7 @@ version = "0.1.0"
 edition = "2024"
 authors = ["Skillterm Contributors"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/skillterm/skillterm"
+repository = "https://github.com/claudeskillspro/skillterm"
 
 [workspace.dependencies]
 # Async
@@ -433,7 +433,7 @@ skillterm-shell = { path = "crates/skillterm-shell" }
 cargo build --workspace
 
 # Build release binary
-cargo build --release -p skillterm-cli
+cargo build --release -p skillterm
 
 # Run all tests
 cargo test --workspace

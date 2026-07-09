@@ -393,7 +393,7 @@ open target/llvm-cov/html/index.html
 |-------|--------|
 | skillterm-core | 80% |
 | skillterm-llm | 70% |
-| skillterm-cli | 60% |
+| skillterm | 60% |
 | Others | 70% |
 
 ## CI Testing

@@ -27,7 +27,7 @@ Powerful: Full agent with web access, file ops, multi-step reasoning
 - **Bootstrap skills** - Meta-skills teach the agent how to generate skills
 - **Dynamic SaaS detection** - Agent searches web to identify and document SaaS CLIs
 - **Tab-triggered assistance** - Integrates with zsh, bash, and fish completion
-- **Skill registry** - Share skills via skillterm.io or GitHub repos
+- **Skill registry** - Share skills via the ClaudeSkillPro registry or GitHub repos
 - **Offline capable** - Cached skills work without internet
 
 ## Next Steps
