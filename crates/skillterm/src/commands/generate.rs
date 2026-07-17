@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use skillterm_agent::{AgentRuntime, AgentTask, ClaudeCodeRuntime};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -184,18 +184,18 @@ async fn find_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
     }
 
     // 4. Look for skills relative to executable
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let exe_skills = exe_dir.join("skills");
-            if exe_skills.exists() {
-                return Ok(exe_skills);
-            }
-            // Also check parent (for dev builds)
-            if let Some(parent) = exe_dir.parent() {
-                let parent_skills = parent.join("skills");
-                if parent_skills.exists() {
-                    return Ok(parent_skills);
-                }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        let exe_skills = exe_dir.join("skills");
+        if exe_skills.exists() {
+            return Ok(exe_skills);
+        }
+        // Also check parent (for dev builds)
+        if let Some(parent) = exe_dir.parent() {
+            let parent_skills = parent.join("skills");
+            if parent_skills.exists() {
+                return Ok(parent_skills);
             }
         }
     }
@@ -206,7 +206,7 @@ async fn find_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 /// Build the prompt for skill generation
-fn build_prompt(tool: &str, output_dir: &PathBuf) -> String {
+fn build_prompt(tool: &str, output_dir: &Path) -> String {
     format!(
         r#"Generate a comprehensive multi-file skill for '{tool}'.
 

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use skillterm_agent::{AgentRuntime, AgentTask, ClaudeCodeRuntime};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Known CLI tools to detect in input
@@ -75,10 +75,10 @@ fn detect_tools(input: &str) -> Vec<String> {
 
 /// Find skills directory
 fn find_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = explicit_dir {
-        if dir.exists() {
-            return Ok(dir);
-        }
+    if let Some(dir) = explicit_dir
+        && dir.exists()
+    {
+        return Ok(dir);
     }
 
     // Check home directory
@@ -103,7 +103,7 @@ fn find_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 /// Load skills for detected tools
-fn load_skills_for_tools(tools: &[String], skills_dir: &PathBuf) -> Vec<PathBuf> {
+fn load_skills_for_tools(tools: &[String], skills_dir: &Path) -> Vec<PathBuf> {
     tools
         .iter()
         .filter_map(|tool| {
@@ -161,7 +161,7 @@ fn extract_command(result: &str) -> String {
         if lines.len() >= 2 {
             // Skip first line (```bash or ```) and last line (```)
             let start = 1;
-            let end = if lines.last().map_or(false, |l| l.trim() == "```") {
+            let end = if lines.last().is_some_and(|l| l.trim() == "```") {
                 lines.len() - 1
             } else {
                 lines.len()
@@ -171,11 +171,11 @@ fn extract_command(result: &str) -> String {
     }
 
     // If it starts with $ or >, strip it
-    if result.starts_with("$ ") {
-        return result[2..].to_string();
+    if let Some(stripped) = result.strip_prefix("$ ") {
+        return stripped.to_string();
     }
-    if result.starts_with("> ") {
-        return result[2..].to_string();
+    if let Some(stripped) = result.strip_prefix("> ") {
+        return stripped.to_string();
     }
 
     result.to_string()

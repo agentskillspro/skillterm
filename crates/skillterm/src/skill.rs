@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 ///
 /// Follows the Agent Skills specification with backward compatibility
 /// for legacy root-level fields (version, author, tags, etc.)
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SkillMetadata {
     // === Required fields (per Agent Skills spec) ===
     /// Unique identifier: max 64 chars, lowercase letters, numbers, hyphens only
@@ -133,13 +133,13 @@ impl SkillMetadata {
 
     /// Get tags (checks metadata first, then legacy field)
     pub fn get_tags(&self) -> Vec<String> {
-        if let Some(tags) = self.metadata.get("tags") {
-            if let Some(arr) = tags.as_array() {
-                return arr
-                    .iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect();
-            }
+        if let Some(tags) = self.metadata.get("tags")
+            && let Some(arr) = tags.as_array()
+        {
+            return arr
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
         }
         self.tags.clone()
     }
@@ -263,13 +263,13 @@ impl SkillMetadata {
         }
 
         // Compatibility validation
-        if let Some(compat) = &self.compatibility {
-            if compat.len() > 500 {
-                warnings.push(format!(
-                    "compatibility exceeds 500 characters ({})",
-                    compat.len()
-                ));
-            }
+        if let Some(compat) = &self.compatibility
+            && compat.len() > 500
+        {
+            warnings.push(format!(
+                "compatibility exceeds 500 characters ({})",
+                compat.len()
+            ));
         }
 
         // Legacy field warnings
@@ -278,26 +278,6 @@ impl SkillMetadata {
         }
 
         warnings
-    }
-}
-
-impl Default for SkillMetadata {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            description: String::new(),
-            license: None,
-            compatibility: None,
-            allowed_tools: None,
-            metadata: HashMap::new(),
-            version: None,
-            tool_version: None,
-            api_version: None,
-            generated: None,
-            tags: Vec::new(),
-            argument_hint: None,
-            author: None,
-        }
     }
 }
 
@@ -332,7 +312,7 @@ impl Skill {
                 .filter_map(|entry| {
                     entry.ok().and_then(|e| {
                         let path = e.path();
-                        if path.extension().map_or(false, |ext| ext == "md") {
+                        if path.extension().is_some_and(|ext| ext == "md") {
                             path.file_name()
                                 .map(|n| n.to_string_lossy().to_string())
                         } else {

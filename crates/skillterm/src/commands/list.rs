@@ -1,7 +1,7 @@
 //! List command - shows installed skills
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::skill::Skill;
 
@@ -75,7 +75,7 @@ fn print_json(skills: &[Skill]) -> Result<()> {
 }
 
 /// Print skills as table
-fn print_table(skills: &[Skill], skills_dir: &PathBuf) {
+fn print_table(skills: &[Skill], skills_dir: &Path) {
     if skills.is_empty() {
         println!("No skills installed.");
         println!();
@@ -92,8 +92,8 @@ fn print_table(skills: &[Skill], skills_dir: &PathBuf) {
 
     // Header
     println!(
-        "{:<15} {:<10} {:<12} {:<12} {}",
-        "NAME", "VERSION", "TOOL-VER", "GENERATED", "TAGS"
+        "{:<15} {:<10} {:<12} {:<12} TAGS",
+        "NAME", "VERSION", "TOOL-VER", "GENERATED"
     );
     println!("{}", "-".repeat(70));
 
