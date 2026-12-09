@@ -8,6 +8,9 @@
 #   release/package.sh archive <version> <target> <binary> <out-dir>
 #       Create skillterm-<version>-<target>.tar.gz (.zip on Windows) containing
 #       the binary, LICENSE and README.md, plus a .sha256 file next to it.
+#       Archives are reproducible: entry order, timestamps (SOURCE_DATE_EPOCH,
+#       default: HEAD's commit time), owners and modes are fixed, so the same
+#       binary always gives the same archive bytes and checksum.
 #   release/package.sh formula <version> <dist-dir> <out-file>
 #       Render packages/homebrew/skillterm.rb.tmpl with real checksums.
 #   release/package.sh npm-platform <version> <dist-dir> <out-dir>
@@ -22,6 +25,11 @@
 #       Print the workspace version from Cargo.toml.
 #   release/package.sh notes <version>
 #       Print the CHANGELOG.md section for <version> (empty if none).
+#   release/package.sh release-upload <tag> <dir>
+#       Upload every file in <dir> to the existing GitHub release <tag>
+#       without ever replacing an asset: one that is already there must have
+#       the same sha256 (it is then skipped), otherwise this fails. Needs `gh`
+#       and GH_TOKEN.
 
 set -euo pipefail
 
@@ -42,6 +50,10 @@ TARGETS=(
 die() {
     echo "package.sh: $*" >&2
     exit 1
+}
+
+warn() {
+    echo "package.sh: warning: $*" >&2
 }
 
 # Archive extension for a target.
@@ -83,6 +95,99 @@ cmd_targets() {
     printf '%s\n' "${TARGETS[@]}"
 }
 
+# Timestamp written into archives: SOURCE_DATE_EPOCH (the release workflow
+# sets it to the tagged commit's time), else HEAD's commit time. Clamped to
+# 1980-01-01, the earliest time a zip entry can hold.
+source_date_epoch() {
+    local epoch="${SOURCE_DATE_EPOCH:-}"
+    if [ -z "$epoch" ]; then
+        epoch="$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || true)"
+        epoch="${epoch:-315532800}"
+    fi
+    case "$epoch" in
+        *[!0-9]*) die "SOURCE_DATE_EPOCH must be a Unix timestamp (got '$epoch')" ;;
+    esac
+    [ "$epoch" -ge 315532800 ] || epoch=315532800
+    echo "$epoch"
+}
+
+# set_mtime <epoch> <file>... (works with GNU and BSD date/touch).
+set_mtime() {
+    local epoch="$1" stamp
+    shift
+    stamp="$(date -u -d "@$epoch" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$epoch" +%Y%m%d%H%M.%S)"
+    TZ=UTC touch -t "$stamp" "$@"
+}
+
+# GNU tar: `tar` on Linux and Git Bash, `gtar` (brew install gnu-tar) on macOS.
+gnu_tar() {
+    local t
+    for t in tar gtar; do
+        if command -v "$t" >/dev/null 2>&1 && "$t" --version 2>/dev/null | grep -q 'GNU tar'; then
+            echo "$t"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# A Python that can write zips (python3, or `python` on Windows runners).
+zip_python() {
+    local p
+    for p in python3 python; do
+        if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import zipfile, zlib' >/dev/null 2>&1; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# make_tar_gz <out-file> <epoch> <stage-dir> <file>...
+make_tar_gz() {
+    local out="$1" epoch="$2" stage="$3" tar_bin
+    shift 3
+    if tar_bin="$(gnu_tar)"; then
+        (cd "$stage" && "$tar_bin" --format=gnu --sort=name --mtime="@$epoch" \
+            --owner=0 --group=0 --numeric-owner -cf - "$@") | gzip -n -9 >"$out"
+    else
+        warn "GNU tar not found (macOS: brew install gnu-tar); $(basename "$out") is not byte-reproducible"
+        (cd "$stage" && COPYFILE_DISABLE=1 tar -cf - "$@") | gzip -n -9 >"$out"
+    fi
+}
+
+# make_zip <out-file> <epoch> <stage-dir> <file>...
+make_zip() {
+    local out="$1" epoch="$2" stage="$3" py
+    shift 3
+    if command -v zip >/dev/null 2>&1; then
+        # -X: no extra fields (uid/gid, extended timestamps). Zip entries hold
+        # DOS local time, so pin the time zone.
+        (cd "$stage" && TZ=UTC zip -q -X -D -9 "$out" "$@")
+    elif py="$(zip_python)"; then
+        (cd "$stage" && "$py" -I - "$out" "$epoch" "$@") <<'PY'
+import sys, time, zipfile
+
+out, epoch, files = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+stamp = time.gmtime(max(epoch, 315532800))[:6]
+with zipfile.ZipFile(out, "w") as z:
+    for name in files:
+        info = zipfile.ZipInfo(name, date_time=stamp)
+        info.create_system = 3  # Unix, so the mode below is kept
+        mode = 0o755 if name.endswith(".exe") else 0o644
+        info.external_attr = (0o100000 | mode) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with open(name, "rb") as f:
+            z.writestr(info, f.read(), compresslevel=9)
+PY
+    elif command -v 7z >/dev/null 2>&1; then
+        warn "neither zip nor python found; $(basename "$out") is not byte-reproducible"
+        (cd "$stage" && 7z a -tzip -bd "$out" "$@" >/dev/null)
+    else
+        die "need zip, python or 7z to create $(basename "$out")"
+    fi
+}
+
 cmd_archive() {
     [ $# -eq 4 ] || die "usage: archive <version> <target> <binary> <out-dir>"
     local version="$1" target="$2" binary="$3" out="$4"
@@ -90,31 +195,31 @@ cmd_archive() {
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
 
-    local name ext stage bin_name
+    local name ext stage bin_name epoch
     name="$(archive_name "$version" "$target")"
     ext="$(ext_for "$target")"
     bin_name="skillterm"
     [ "$ext" = zip ] && bin_name="skillterm.exe"
+    epoch="$(source_date_epoch)"
 
+    # Fixed names, order, modes, owners and mtimes: rebuilding from the same
+    # binary gives the same bytes. (Published assets are never replaced; see
+    # cmd_release_upload.)
     stage="$(mktemp -d)"
     cp "$binary" "$stage/$bin_name"
-    chmod 0755 "$stage/$bin_name"
     cp "$ROOT/LICENSE" "$stage/LICENSE"
     cp "$ROOT/README.md" "$stage/README.md"
+    chmod 0755 "$stage/$bin_name"
+    chmod 0644 "$stage/LICENSE" "$stage/README.md"
+    set_mtime "$epoch" "$stage/$bin_name" "$stage/LICENSE" "$stage/README.md"
 
     rm -f "$out/$name" "$out/$name.sha256"
     if [ "$ext" = zip ]; then
-        if command -v zip >/dev/null 2>&1; then
-            (cd "$stage" && zip -q -X "$out/$name" "$bin_name" LICENSE README.md)
-        elif command -v 7z >/dev/null 2>&1; then
-            (cd "$stage" && 7z a -tzip -bd "$out/$name" "$bin_name" LICENSE README.md >/dev/null)
-        else
-            die "need zip or 7z to create $name"
-        fi
+        make_zip "$out/$name" "$epoch" "$stage" "$bin_name" LICENSE README.md
     else
         # Flat archive: `skillterm` at the top level (Homebrew, install.sh and
         # the npm packaging all rely on this layout).
-        tar -C "$stage" -czf "$out/$name" "$bin_name" LICENSE README.md
+        make_tar_gz "$out/$name" "$epoch" "$stage" "$bin_name" LICENSE README.md
     fi
 
     rm -rf "$stage"
@@ -279,8 +384,70 @@ cmd_notes() {
     ' "$ROOT/CHANGELOG.md"
 }
 
+# Release assets are immutable once uploaded: package registries never replace
+# a published version, and users, install scripts and the Homebrew formula
+# pin these checksums. An asset that already exists is compared, never
+# replaced.
+cmd_release_upload() {
+    [ $# -eq 2 ] || die "usage: release-upload <tag> <dir>"
+    local tag="$1" dir="$2"
+    command -v gh >/dev/null 2>&1 || die "release-upload needs the GitHub CLI (gh)"
+    [ -d "$dir" ] || die "not a directory: $dir"
+
+    # "<name> <state> <digest>" for each asset already on the release.
+    local existing
+    existing="$(gh release view "$tag" --json assets \
+        --jq '.assets[] | [.name, (.state // "uploaded"), (.digest // "-")] | @tsv')" ||
+        die "cannot read release $tag"
+
+    local tmp file name state digest want have bad=0 uploads=()
+    tmp="$(mktemp -d)"
+    for file in "$dir"/*; do
+        [ -f "$file" ] || continue
+        name="$(basename "$file")"
+        state="$(awk -F'\t' -v n="$name" '$1 == n { print $2; exit }' <<<"$existing")"
+        digest="$(awk -F'\t' -v n="$name" '$1 == n { print $3; exit }' <<<"$existing")"
+        if [ -z "$state" ]; then
+            uploads+=("$file")
+            continue
+        fi
+        if [ "$state" != uploaded ]; then
+            # An upload that never completed was never downloadable.
+            echo "release-upload: $name: incomplete upload (state $state); replacing it" >&2
+            gh release delete-asset "$tag" "$name" --yes
+            uploads+=("$file")
+            continue
+        fi
+        want="$(sha256_of "$file")"
+        case "$digest" in
+            sha256:*) have="${digest#sha256:}" ;;
+            *)
+                gh release download "$tag" --pattern "$name" --dir "$tmp"
+                have="$(sha256_of "$tmp/$name")"
+                ;;
+        esac
+        if [ "$have" = "$want" ]; then
+            echo "release-upload: $name: already on $tag with the same sha256; skipping"
+        else
+            echo "::error::$name on release $tag has sha256 $have but the new build has $want" >&2
+            bad=1
+        fi
+    done
+    rm -rf "$tmp"
+
+    if [ "$bad" -ne 0 ]; then
+        die "bytes changed for an existing version: release $tag already has different assets. Published assets are never replaced; cut a new version (see RELEASING.md)."
+    fi
+    if [ "${#uploads[@]}" -gt 0 ]; then
+        # No --clobber: if an asset with the same name appeared meanwhile,
+        # gh fails instead of overwriting it.
+        gh release upload "$tag" "${uploads[@]}"
+        printf 'release-upload: uploaded %s\n' "${uploads[@]##*/}"
+    fi
+}
+
 main() {
-    [ $# -ge 1 ] || die "usage: package.sh <targets|archive|formula|npm-platform|sync-versions|check-versions|workspace-version|notes> ..."
+    [ $# -ge 1 ] || die "usage: package.sh <targets|archive|formula|npm-platform|sync-versions|check-versions|workspace-version|notes|release-upload> ..."
     local cmd="$1"
     shift
     case "$cmd" in
@@ -292,6 +459,7 @@ main() {
         check-versions) cmd_check_versions "$@" ;;
         workspace-version) cmd_workspace_version ;;
         notes) cmd_notes "$@" ;;
+        release-upload) cmd_release_upload "$@" ;;
         *) die "unknown command: $cmd" ;;
     esac
 }

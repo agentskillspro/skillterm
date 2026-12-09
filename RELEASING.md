@@ -1,8 +1,16 @@
 # Releasing skillterm
 
 Releases are cut by pushing a `vX.Y.Z` tag. `.github/workflows/release.yml`
-then tests, builds, packages and publishes every channel. Nothing is
-published from a laptop.
+then builds and validates every channel for that exact commit, and only
+then publishes. Nothing is published from a laptop.
+
+Two rules the workflow enforces:
+
+- **Nothing goes public until every package format has been built and
+  smoke-tested** (see [How the release workflow runs](#how-the-release-workflow-runs)).
+- **Published bytes are immutable.** A version's release assets are never
+  replaced. If a fix is needed, cut a new version (see
+  [If something fails](#if-something-fails)).
 
 ## What gets released
 
@@ -25,9 +33,18 @@ The target list, archive names, Homebrew formula rendering and npm platform
 packages all come from `release/package.sh`, which both CI and
 `release/release.sh` use.
 
+Archives are reproducible: `release/package.sh archive` fixes the entry
+order, owners (`0:0`), modes and timestamps (`SOURCE_DATE_EPOCH`, which the
+workflow sets to the tagged commit's time; tar uses GNU tar `--sort=name
+--mtime --owner=0 --group=0 --numeric-owner` and `gzip -n`, zip uses `zip
+-X` or Python's `zipfile` with fixed times). Packaging the same binary twice
+gives the same bytes, and every build job checks this. The binaries
+themselves are only reproducible on a best-effort basis (same toolchain,
+same runner image); the guarantee that matters is the next one.
+
 | Channel | Package | How it is published |
 | --- | --- | --- |
-| GitHub Releases | archives + `.sha256` + `SHA256SUMS` | `gh release create` with `GITHUB_TOKEN` |
+| GitHub Releases | archives + `.sha256` + `SHA256SUMS` | draft created with `gh release create --draft`, assets added with `release/package.sh release-upload` (never `--clobber`), published with `gh release edit --draft=false`, all with `GITHUB_TOKEN` |
 | crates.io | `skillterm-agent`, `skillterm-registry`, `skillterm` (in that order) | `cargo publish` with `CARGO_REGISTRY_TOKEN` |
 | npm | `@agentskillspro/skillterm-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}`, then `@agentskillspro/skillterm` | `npm publish --provenance` with `NPM_TOKEN` |
 | PyPI | `skillterm` (maturin binary wheels for manylinux, musllinux, macOS, Windows, plus sdist) | trusted publishing (OIDC), no secret |
@@ -67,6 +84,11 @@ Other one-time steps:
   download anonymously from GitHub Releases, and npm provenance only works
   for public repositories (the workflow leaves out `--provenance` while the
   repository is private).
+- Recommended: turn on release immutability in the repository settings
+  (Releases section). GitHub then refuses to change a published release's assets
+  or tag, which backs up the workflow's own never-replace rule. The
+  workflow already uploads everything to a draft before publishing, which
+  is what immutable releases require.
 - RubyGems: the gemspec does not set `rubygems_mfa_required`, because the
   workflow pushes with an API key and cannot answer an OTP prompt. If you
   switch to RubyGems trusted publishing (`rubygems/release-gem`), you can
@@ -110,9 +132,11 @@ Other one-time steps:
    temporary local registry instead.)
 
 5. **Optional: dry run in CI.** Actions > Release > Run workflow on your
-   branch with "Dry run" ticked. This builds all five targets, all wheels,
-   the gem, the npm packages and the formula, and uploads them as workflow
-   artifacts without publishing.
+   branch with "Dry run" ticked. This runs every build and validation job
+   (all five targets, all wheels and the sdist, the crates, the npm
+   packages, the gem, the formula, `install.sh`, MSRV, cargo-deny) and
+   uploads the packages as workflow artifacts. It creates no release and
+   publishes nothing.
 
 6. **Commit and merge** the version bump (`chore: release v0.2.0`).
 
@@ -129,9 +153,9 @@ Other one-time steps:
    refuses to publish if the tag does not equal `v` + the `Cargo.toml`
    version, or if any package manifest disagrees.
 
-8. **Watch the run:** `gh run watch`. Order: tests on Linux, macOS and
-   Windows; build and smoke-test the binaries; create the GitHub release;
-   then crates.io, npm, PyPI, RubyGems and Homebrew in parallel.
+8. **Watch the run:** `gh run watch`. The archives land in a draft
+   release first; the release becomes public, and the registries are
+   published, only after every validation job is green (see below).
 
 9. **Verify:**
 
@@ -147,13 +171,53 @@ Other one-time steps:
    Check that https://docs.rs/skillterm-agent and
    https://docs.rs/skillterm-registry built.
 
+## How the release workflow runs
+
+Everything is built from the tagged commit, and nothing public happens
+until all of it has been validated:
+
+| Stage | Jobs (`needs`) | What it proves |
+| --- | --- | --- |
+| Prepare | `prepare` | Tag equals `v` + `Cargo.toml` version, every manifest agrees; sets `SOURCE_DATE_EPOCH` (tagged commit time) and the MSRV. |
+| Build and validate | `test`, `msrv`, `deny` (prepare); `build`, `pypi-build`, `pypi-sdist`, `validate-crates` (prepare, test); `validate-pypi` (pypi-build, pypi-sdist); `validate-npm`, `validate-gem`, `validate-homebrew`, `validate-install-sh` (build) | Tests on three OSes, MSRV `cargo check`, cargo-deny (advisories, bans, licenses, sources); every binary built, static (Linux) and smoke-tested, archived reproducibly; all wheels + sdist built, `twine check`ed, the Linux x86_64 wheel installed and run; `cargo package --workspace`; the npm platform and main packages packed, installed together from the tarballs and run; the gem built and installed against the built archives (served locally), then run; the Homebrew formula rendered with the real checksums and `ruby -c`'d; `install.sh` run against the built archives on Linux and macOS, plus a wrong checksum refused. |
+| Draft | `github-draft` (build) | Archives, `.sha256` files and `SHA256SUMS` uploaded to a **draft** release (not public). Runs alongside validation. |
+| Gate | `release-gate` (all build and validate jobs) | Passes only if every job above passed. |
+| Publish | `github-publish` (release-gate, github-draft), then `crates`, `npm`, `pypi`, `rubygems`, `homebrew` (github-publish) | Draft flipped to published; then the registries get the exact artifacts that were validated (npm tarballs, gem, wheels, formula). |
+
+A dry run (a manual run with "Dry run" ticked) stops after the gate: the
+draft and publish jobs are skipped.
+
 ## If something fails
 
-Every publish step is idempotent: versions already on crates.io, npm or
-RubyGems are skipped, PyPI uses `skip-existing`, the GitHub release's
-assets are replaced with `--clobber`, and the tap commit is skipped when
-the formula is unchanged. Fix the cause and use "Re-run failed jobs" on the
-same run.
+**Release assets are immutable.** The workflow never uses `gh release
+upload --clobber`. `release/package.sh release-upload` uploads only assets
+the release does not have yet; for an asset that already exists it compares
+the sha256 and skips it if identical, or fails with "bytes changed for an
+existing version; cut a new version" if not. (An upload that GitHub reports
+as incomplete was never downloadable, so it is the one thing that is
+replaced.) Package registries never replace a published version either, so
+one version always means one set of bytes and the published checksums stay
+valid.
+
+- **A job failed before the gate** (nothing is public yet): fix the cause.
+  If the fix needs no code change (a flaky runner, an expired secret), use
+  "Re-run failed jobs" on the same run; it reuses the artifacts of the jobs
+  that passed. If the fix needs a code change, the tag has to move to a new
+  commit: delete the draft release (`gh release delete vX.Y.Z --yes`; it was
+  never public, so nothing references it) and the tag, fix, and tag again.
+  Simplest is to bump to the next patch version instead.
+- **A publish job failed after the gate**: every publish step is
+  idempotent. Versions already on crates.io, npm or RubyGems are skipped,
+  PyPI uses `skip-existing`, the GitHub release keeps its assets
+  (identical ones are skipped) and the tap commit is skipped when the
+  formula is unchanged. Use "Re-run failed jobs" on the same run.
+- **"bytes changed for an existing version"**: a rebuild produced different
+  archives than the ones already on the release (for example a new run on
+  the same tag with a different toolchain). Do not delete or replace the
+  assets of a published release: users, `install.sh`, the gem, the Homebrew
+  formula and downstream mirrors already pinned those checksums. Bump the
+  version (`release/release.sh --set-version <next patch version>`) and
+  release that.
 
 Published versions on crates.io, npm, PyPI and RubyGems cannot be
 overwritten. If a broken version got out, yank it (`cargo yank`,
