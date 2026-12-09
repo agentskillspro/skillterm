@@ -58,7 +58,7 @@ skillterm generate fly --from-url https://fly.io/docs/flyctl/
 eval "$(skillterm init zsh)"     # or bash / fish / powershell
 ```
 
-Type `find files larger than 100MB modified in the last week`, press **Ctrl+G**, and the line becomes `find ~ -type f -size +100M -mtime -7`. Answers use your installed skills, and Tab completes subcommands and flags for tools that have a skill but no completion of their own.
+Type `find files larger than 100MB modified in the last week`, press **Ctrl+G**, and the line becomes `find ~ -type f -size +100M -mtime -7`. Answers use your installed skills, and in zsh, bash and fish Tab completes subcommands and flags for tools that have a skill but no completion of their own.
 
 **Install a ready-made skill**
 
@@ -69,7 +69,15 @@ skillterm install gh:anthropics/skills/skills/pdf      # any GitHub repo
 skillterm install ./my-skill                           # a folder, .tar.gz or SKILL.md
 ```
 
-Every download is checked against its SHA-256 before it reaches your skills folder, and AgentSkillsPro bundles are also Ed25519-signature verified.
+Registry installs are checked against their SHA-256 before anything reaches your skills folder, and AgentSkillsPro bundles are also Ed25519-signature verified. GitHub, git and local sources have nothing to check against, so review them before installing.
+
+**Give your team a private skill registry**
+
+```bash
+skillterm index ~/work/team-skills       # any folder with skills/<name>/SKILL.md
+```
+
+Point everyone's config at the `index.json` it writes (a shared folder or a git repo's raw URL), and `skillterm search` / `install` include your team's skills.
 
 **Keep skills current**
 
@@ -93,6 +101,7 @@ skillterm update --all
 | `skillterm init <shell>` | Ctrl+G and skill-powered Tab completion |
 | `skillterm doctor` | A checkup of your LLM, skills folders, registries and shell |
 | `skillterm config show\|set\|get` | Pin a provider, model or skills folder |
+| `skillterm index [dir]` | A private team registry from a folder of skills |
 | `skillterm publish` | Share a skill with the community registry or AgentSkillsPro |
 | `skillterm auth login` | Optional: paid skills and publishing on AgentSkillsPro |
 

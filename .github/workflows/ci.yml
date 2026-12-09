@@ -97,7 +97,8 @@ jobs:
       # its .crate file, using a temporary local registry for the internal
       # dependencies, which covers the rest.
       - name: crates.io README matches the root README
-        run: cmp README.md crates/skillterm/README.md || { echo "Run: cp README.md crates/skillterm/README.md"; exit 1; }
+        run: |
+          cmp README.md crates/skillterm/README.md || { echo "README.md and crates/skillterm/README.md differ (cp README.md crates/skillterm/README.md)"; exit 1; }
       - name: cargo publish --dry-run (skillterm-agent)
         run: cargo publish --dry-run --locked -p skillterm-agent
       - name: cargo package --workspace (build-verified)

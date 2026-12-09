@@ -2,12 +2,12 @@
 
 Make your coding agent fluent in any CLI: generate and install Agent Skills (`SKILL.md`).
 
-skillterm writes a skill for any CLI or product from its `--help`, man page or
-docs using the LLM you already have (an API key, or Claude Code, Codex, Gemini
-CLI, Cursor Agent or opencode), and installs ready-made skills from the
-community registry, AgentSkillsPro, GitHub or any git URL, with SHA-256 and
-Ed25519 verification. It also adds Ctrl+G "describe it, get the command" and
-skill-powered Tab completion to zsh, bash, fish and PowerShell.
+Your coding agent guesses CLI flags. skillterm gives it a skill written from the tool's real `--help`, man page or docs, so the next command it runs is the right one.
+
+- **Teach your agent any CLI in one command:** `skillterm generate kubectl` (or your team's internal tool).
+- **Install ready-made skills:** `skillterm install terraform` from the free community registry, GitHub or AgentSkillsPro, with registry downloads hash-checked before they touch your skills folder.
+- **Get the right command from plain English:** press Ctrl+G in zsh, bash, fish or PowerShell.
+- **Free, local, no account:** it uses the LLM you already have (an API key, or Claude Code, Codex, Gemini CLI, Cursor Agent or opencode).
 
 ## Install
 

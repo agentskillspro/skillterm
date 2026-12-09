@@ -3,10 +3,11 @@
 [![crates.io](https://img.shields.io/crates/v/skillterm-agent.svg)](https://crates.io/crates/skillterm-agent)
 [![docs.rs](https://docs.rs/skillterm-agent/badge.svg)](https://docs.rs/skillterm-agent)
 
-Call whichever LLM a developer already has, through one trait. Use an API key
-(Anthropic, OpenAI, Gemini, OpenRouter, Groq, Ollama) or drive an agent CLI
-they are already logged in to (Claude Code, Codex, Gemini CLI, Cursor Agent,
-opencode, or a custom command), headless.
+Ship an LLM feature that works for every user on day one, with no key setup:
+one trait reaches whichever LLM they already have. That's an API key (Anthropic,
+OpenAI, Gemini, OpenRouter, Groq, Ollama) or an agent CLI they're already logged
+in to (Claude Code, Codex, Gemini CLI, Cursor Agent, opencode, or a custom
+command), run headless with its tools switched off.
 
 This is the LLM layer of [skillterm](https://crates.io/crates/skillterm), the
 CLI that makes your coding agent fluent in any CLI. Most people want the

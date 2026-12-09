@@ -3,12 +3,13 @@
 [![crates.io](https://img.shields.io/crates/v/skillterm-registry.svg)](https://crates.io/crates/skillterm-registry)
 [![docs.rs](https://docs.rs/skillterm-registry/badge.svg)](https://docs.rs/skillterm-registry)
 
-Find, fetch and verify Agent Skills (`SKILL.md`) from anywhere they live: a
-community `index.json`, the AgentSkillsPro registry, GitHub repositories, any
-git remote, or a local folder or archive. Every source ends in the same safe
-staging directory: archives are unpacked with path-traversal, symlink and size
-protection, downloads are checked against their SHA-256, and AgentSkillsPro
-bundles are verified with Ed25519 signatures.
+Let your tool install Agent Skills (`SKILL.md`) from anywhere they live without
+trusting what arrives: a community `index.json`, the AgentSkillsPro registry,
+GitHub repositories, any git remote, or a local folder or archive all end in the
+same safe staging directory. You get archives unpacked with path-traversal,
+symlink and size protection, registry files checked against their SHA-256, and
+AgentSkillsPro bundles verified with Ed25519 signatures when the server signs
+them.
 
 This is the registry layer of [skillterm](https://crates.io/crates/skillterm),
 the CLI that makes your coding agent fluent in any CLI. Most people want the
