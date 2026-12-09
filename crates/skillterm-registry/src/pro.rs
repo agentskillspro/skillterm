@@ -10,8 +10,7 @@
 //! - `GET  /v1/skills/{slug}/download[?version=]` → [`DownloadInfo`] (402 when paid)
 //! - `GET  /v1/skills/{slug}/evals`
 //! - `POST /v1/skills/check-updates`
-//! - `GET  /.well-known/asp-pubkey.json` (legacy: falls back to the pre-rename
-//!   `csp-pubkey.json` path on 404)
+//! - `GET  /.well-known/asp-pubkey.json`
 //! - `POST /v1/auth/device/start`, `POST /v1/auth/device/poll`
 //! - `POST /v1/marketplace/listings`, `.../{slug}/bundle`, `.../{slug}/bundle/confirm`
 
@@ -25,12 +24,6 @@ use crate::{Origin, Staged, bundle, validate_slug};
 
 /// Default API base URL.
 pub const DEFAULT_URL: &str = "https://api.agentskillspro.com";
-/// Where the server publishes its signing keys, in the order they are tried.
-/// The next path is only tried when the previous one returns 404.
-pub const PUBKEY_PATHS: [&str; 2] = [
-    "/.well-known/asp-pubkey.json",
-    "/.well-known/csp-pubkey.json", // legacy: servers that predate the rename
-];
 /// Human-facing marketplace, for purchase links.
 pub const MARKETPLACE_URL: &str = "https://www.agentskillspro.com/marketplace";
 
@@ -352,19 +345,10 @@ impl ProClient {
     }
 
     /// The server's published signing keys.
-    ///
-    /// Tries each of [`PUBKEY_PATHS`] in order, moving on only when the
-    /// server answers 404.
     pub async fn public_keys(&self) -> Result<KeyDocument, RegistryError> {
-        let mut last = None;
-        for path in PUBKEY_PATHS {
-            let url = format!("{}{path}", self.base_url);
-            match self.json(self.http.get(&url), &url, path).await {
-                Err(RegistryError::NotFound(what)) => last = Some(RegistryError::NotFound(what)),
-                other => return other,
-            }
-        }
-        Err(last.unwrap_or_else(|| RegistryError::NotFound(PUBKEY_PATHS[0].into())))
+        let url = format!("{}/.well-known/asp-pubkey.json", self.base_url);
+        self.json(self.http.get(&url), &url, "asp-pubkey.json")
+            .await
     }
 
     /// Download, verify and unpack a skill.
@@ -685,44 +669,14 @@ mod tests {
         assert_eq!(staged.origin.sha256.as_deref(), Some(sha.as_str()));
     }
 
-    fn key_doc(id: &str) -> Value {
-        json!({"keys": [{"key_id": id, "alg": "ed25519", "public_key": "AAAA", "status": "current"}]})
-    }
-
     #[tokio::test]
-    async fn public_keys_prefers_asp_path() {
+    async fn public_keys_fetches_asp_pubkey() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/.well-known/asp-pubkey.json"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(key_doc("current")))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/csp-pubkey.json")) // legacy: must not be hit
-            .respond_with(ResponseTemplate::new(200).set_body_json(key_doc("legacy")))
-            .expect(0)
-            .mount(&server)
-            .await;
-        let doc = ProClient::new(server.uri(), None)
-            .public_keys()
-            .await
-            .unwrap();
-        assert_eq!(doc.keys[0].key_id, "current");
-    }
-
-    #[tokio::test]
-    async fn public_keys_falls_back_to_legacy_path_on_404() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/asp-pubkey.json"))
-            .respond_with(ResponseTemplate::new(404))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/csp-pubkey.json")) // legacy: fallback path
-            .respond_with(ResponseTemplate::new(200).set_body_json(key_doc("legacy")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "keys": [{"key_id": "k1", "alg": "ed25519", "public_key": "AAAA", "status": "current"}]
+            })))
             .expect(1)
             .mount(&server)
             .await;
@@ -730,76 +684,14 @@ mod tests {
             .public_keys()
             .await
             .unwrap();
-        assert_eq!(doc.keys[0].key_id, "legacy");
-    }
+        assert_eq!(doc.keys[0].key_id, "k1");
 
-    #[tokio::test]
-    async fn public_keys_does_not_fall_back_on_server_error() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/asp-pubkey.json"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/csp-pubkey.json")) // legacy: must not be hit
-            .respond_with(ResponseTemplate::new(200).set_body_json(key_doc("legacy")))
-            .expect(0)
-            .mount(&server)
-            .await;
-        let err = ProClient::new(server.uri(), None)
-            .public_keys()
-            .await
-            .unwrap_err();
-        assert!(matches!(err, RegistryError::Status { status: 500, .. }));
-    }
-
-    #[tokio::test]
-    async fn public_keys_not_found_when_neither_path_exists() {
-        let server = MockServer::start().await;
-        let err = ProClient::new(server.uri(), None)
+        let missing = MockServer::start().await;
+        let err = ProClient::new(missing.uri(), None)
             .public_keys()
             .await
             .unwrap_err();
         assert!(matches!(err, RegistryError::NotFound(_)));
-    }
-
-    #[tokio::test]
-    async fn fetch_accepts_legacy_signature_and_key_path() {
-        let server = MockServer::start().await;
-        let bytes = bundle();
-        let sha = http::sha256_hex(&bytes);
-        let sk = SigningKey::from_bytes(&[9u8; 32]);
-        let b64 = base64::engine::general_purpose::STANDARD;
-        let legacy_msg =
-            verify::bundle_message_with(verify::LEGACY_BUNDLE_DOMAIN, "jq", "1.0.0", &sha);
-        let sig = b64.encode(sk.sign(&legacy_msg).to_bytes());
-        Mock::given(method("GET"))
-            .and(path("/v1/skills/jq/download"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "slug": "jq", "version": "1.0.0",
-                "bundle_url": format!("{}/b/jq.tar.zst", server.uri()),
-                "sha256": sha, "signature": sig, "key_id": "old"
-            })))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/b/jq.tar.zst"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/.well-known/csp-pubkey.json")) // legacy: pre-rename server
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "keys": [{"key_id": "old", "alg": "ed25519", "public_key": b64.encode(sk.verifying_key().as_bytes()), "status": "current"}]
-            })))
-            .mount(&server)
-            .await;
-        let staged = ProClient::new(server.uri(), None)
-            .fetch("jq", None, None)
-            .await
-            .unwrap();
-        assert!(staged.origin.signed);
     }
 
     #[tokio::test]

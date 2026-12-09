@@ -3,9 +3,6 @@
 #
 #   scripts/e2e-local-api.sh [path/to/api-repo]     # default: ../api-claudeskillspro-com
 #
-# legacy: the default API checkout directory keeps its pre-rename name. Pass
-# the path explicitly if yours is cloned elsewhere.
-#
 # Starts its own Postgres and MinIO containers and an API process on unused
 # ports, with a throwaway Ed25519 signing key, then exercises through the real
 # skillterm binary:
@@ -16,7 +13,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-api_repo=$(cd "${1:-$root/../api-claudeskillspro-com}" && pwd) # legacy: local dir name
+api_repo=$(cd "${1:-$root/../api-claudeskillspro-com}" && pwd)
 run_id="skillterm-e2e-$$"
 pg_port=${E2E_PG_PORT:-55901}
 s3_port=${E2E_S3_PORT:-9201}

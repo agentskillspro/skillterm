@@ -4,9 +4,6 @@
 //! `asp-bundle-v1\n{slug}\n{version}\n{sha256}` (single LF separators, no
 //! trailing newline, sha256 as 64 lowercase hex characters) and publishes its
 //! public keys at `/.well-known/asp-pubkey.json`.
-//!
-//! Bundles signed before the rename to AgentSkillsPro use the
-//! [`LEGACY_BUNDLE_DOMAIN`] prefix instead; [`verify_bundle`] accepts both.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -38,8 +35,6 @@ pub struct PublicKey {
 
 /// Domain-separation prefix of the current bundle signature format.
 pub const BUNDLE_DOMAIN: &str = "asp-bundle-v1";
-/// Prefix used by servers that predate the AgentSkillsPro rename.
-pub const LEGACY_BUNDLE_DOMAIN: &str = "csp-bundle-v1"; // legacy: pre-rename signatures
 
 /// The exact bytes the server signs for a bundle.
 pub fn bundle_message(slug: &str, version: &str, sha256: &str) -> Vec<u8> {
@@ -58,8 +53,7 @@ pub fn bundle_message_with(domain: &str, slug: &str, version: &str, sha256: &str
     .into_bytes()
 }
 
-/// Verify a bundle signature, accepting both the current
-/// [`BUNDLE_DOMAIN`] and the [`LEGACY_BUNDLE_DOMAIN`] message formats.
+/// Verify a bundle signature over the [`BUNDLE_DOMAIN`] message format.
 pub fn verify_bundle(
     doc: &KeyDocument,
     key_id: &str,
@@ -68,14 +62,12 @@ pub fn verify_bundle(
     sha256: &str,
     signature_b64: &str,
 ) -> Result<(), RegistryError> {
-    let current = bundle_message(slug, version, sha256);
-    match verify(doc, key_id, &current, signature_b64) {
-        Ok(()) => Ok(()),
-        Err(first) => {
-            let legacy = bundle_message_with(LEGACY_BUNDLE_DOMAIN, slug, version, sha256);
-            verify(doc, key_id, &legacy, signature_b64).map_err(|_| first)
-        }
-    }
+    verify(
+        doc,
+        key_id,
+        &bundle_message(slug, version, sha256),
+        signature_b64,
+    )
 }
 
 /// Verify `signature_b64` over `message` with the key named `key_id` in `doc`.
@@ -136,44 +128,45 @@ mod tests {
             bundle_message("jq", "1.0.0", "sha256:ABCD"),
             b"asp-bundle-v1\njq\n1.0.0\nabcd".to_vec()
         );
-        assert_eq!(
-            bundle_message_with(LEGACY_BUNDLE_DOMAIN, "jq", "1.0.0", "sha256:ABCD"),
-            b"csp-bundle-v1\njq\n1.0.0\nabcd".to_vec() // legacy: pre-rename format
-        );
     }
 
     #[test]
-    fn verify_bundle_accepts_current_and_legacy_domains() {
+    fn verify_bundle_accepts_asp_domain() {
         let (sk, doc) = keypair();
         let sha = "b".repeat(64);
-        for domain in [BUNDLE_DOMAIN, LEGACY_BUNDLE_DOMAIN] {
-            let msg = bundle_message_with(domain, "jq", "1.0.0", &sha);
-            let sig = STANDARD.encode(sk.sign(&msg).to_bytes());
-            assert!(
-                verify_bundle(&doc, "k1", "jq", "1.0.0", &sha, &sig).is_ok(),
-                "{domain} signature should verify"
-            );
-            // Either format still binds slug, version and digest.
-            assert!(verify_bundle(&doc, "k1", "jq", "1.0.1", &sha, &sig).is_err());
-            assert!(verify_bundle(&doc, "k1", "jq", "1.0.0", &"c".repeat(64), &sig).is_err());
-        }
+        let msg = bundle_message_with(BUNDLE_DOMAIN, "jq", "1.0.0", &sha);
+        let sig = STANDARD.encode(sk.sign(&msg).to_bytes());
+        assert!(verify_bundle(&doc, "k1", "jq", "1.0.0", &sha, &sig).is_ok());
+        // The signature binds slug, version and digest.
+        assert!(verify_bundle(&doc, "k1", "jq", "1.0.1", &sha, &sig).is_err());
+        assert!(verify_bundle(&doc, "k1", "jq", "1.0.0", &"c".repeat(64), &sig).is_err());
     }
 
     #[test]
     fn verify_bundle_rejects_other_domains() {
         let (sk, doc) = keypair();
         let sha = "b".repeat(64);
-        let msg = bundle_message_with("xyz-bundle-v1", "jq", "1.0.0", &sha);
+        let msg = bundle_message_with("other-bundle-v1", "jq", "1.0.0", &sha);
         let sig = STANDARD.encode(sk.sign(&msg).to_bytes());
         let err = verify_bundle(&doc, "k1", "jq", "1.0.0", &sha, &sig).unwrap_err();
         assert!(err.to_string().contains("does not match"));
-        // Unknown keys are reported as such, not masked by the legacy retry.
+        // Unknown keys are reported as such.
         assert!(
             verify_bundle(&doc, "k9", "jq", "1.0.0", &sha, &sig)
                 .unwrap_err()
                 .to_string()
                 .contains("unknown")
         );
+    }
+
+    #[test]
+    fn verify_bundle_rejects_csp_domain() {
+        let (sk, doc) = keypair();
+        let sha = "b".repeat(64);
+        let msg = bundle_message_with("csp-bundle-v1", "jq", "1.0.0", &sha);
+        let sig = STANDARD.encode(sk.sign(&msg).to_bytes());
+        let err = verify_bundle(&doc, "k1", "jq", "1.0.0", &sha, &sig).unwrap_err();
+        assert!(err.to_string().contains("does not match"));
     }
 
     #[test]
