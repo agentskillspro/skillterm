@@ -3,4 +3,11 @@
 
 require "skillterm"
 
-exit(Skillterm.run(*ARGV) ? 0 : 1)
+begin
+  # Replace this Ruby process with the native binary: same stdio, signals and
+  # exit code.
+  exec(Skillterm.binary_path, *ARGV)
+rescue Skillterm::BinaryNotFoundError => e
+  warn e.message
+  exit 1
+end

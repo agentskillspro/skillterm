@@ -1,0 +1,4 @@
+show pods that are not running in any namespace	kubectl get pods -A --field-selector=status.phase!=Running
+convert demo.mov to a 720p mp4 without audio	ffmpeg -i demo.mov -vf scale=1280:720 -an -c:v libx264 -preset medium output.mp4
+list my open pull requests that need review	gh pr list --state open --search "review-requested:@me"
+find files larger than 100MB modified in the last week	find ~ -type f -size +100M -mtime -7

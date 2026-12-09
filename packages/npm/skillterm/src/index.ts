@@ -1,110 +1,103 @@
 #!/usr/bin/env node
+// Launcher for the native skillterm binary.
+//
+// The binary ships in a per-platform package
+// (@agentskillspro/skillterm-<platform>-<arch>, built by
+// .github/workflows/release.yml from the release archives) that npm installs
+// as an optionalDependency. This shim finds it and runs it with the same
+// arguments, stdio and exit code.
 
 import { spawnSync } from "child_process";
 import { existsSync } from "fs";
-import { join, dirname } from "path";
+import { dirname, join } from "path";
 
-// Platform mapping from Node.js to package naming
-const PLATFORMS: Record<string, string> = {
-  darwin: "darwin",
-  linux: "linux",
-  win32: "win32",
-};
+const SCOPE = "@agentskillspro";
 
-const ARCHS: Record<string, string> = {
-  x64: "x64",
-  arm64: "arm64",
-};
+/** Platforms with a prebuilt binary, as `${process.platform}-${process.arch}`. */
+export const SUPPORTED = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"];
 
-/**
- * Resolve the path to a package's package.json
- */
-function resolvePackage(packageName: string): string | null {
-  try {
-    return require.resolve(`${packageName}/package.json`);
-  } catch {
-    return null;
-  }
+/** npm package that carries the binary for this platform. */
+export function platformPackage(platform: string = process.platform, arch: string = process.arch): string {
+  return `${SCOPE}/skillterm-${platform}-${arch}`;
 }
 
-/**
- * Get the path to the skillterm binary for the current platform
- */
-function getBinaryPath(): string {
-  const platform = PLATFORMS[process.platform];
-  const arch = ARCHS[process.arch];
+function binaryName(platform: string = process.platform): string {
+  return platform === "win32" ? "skillterm.exe" : "skillterm";
+}
 
-  if (!platform || !arch) {
-    console.error(`Unsupported platform: ${process.platform}-${process.arch}`);
-    console.error("Supported platforms: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64");
-    process.exit(1);
+/** Locate the binary, or return null with nothing printed. */
+export function findBinary(): string | null {
+  // Escape hatch for development and for unusual layouts.
+  const override = process.env.SKILLTERM_BINARY;
+  if (override) {
+    return existsSync(override) ? override : null;
   }
 
-  const packageName = `@claudeskillspro/skillterm-${platform}-${arch}`;
-  const binaryName = process.platform === "win32" ? "skillterm.exe" : "skillterm";
+  const key = `${process.platform}-${process.arch}`;
+  if (!SUPPORTED.includes(key)) {
+    return null;
+  }
 
-  // Try to find the platform-specific package
-  const packagePath = resolvePackage(packageName);
-
-  if (packagePath) {
-    const binPath = join(dirname(packagePath), "bin", binaryName);
-    if (existsSync(binPath)) {
-      return binPath;
+  const pkg = platformPackage();
+  const bin = binaryName();
+  try {
+    const pkgJson = require.resolve(`${pkg}/package.json`);
+    const candidate = join(dirname(pkgJson), "bin", bin);
+    if (existsSync(candidate)) {
+      return candidate;
     }
+  } catch {
+    // Not resolvable from here; fall through to the manual search.
   }
 
-  // Try alternative locations
-  const alternativePaths = [
-    // In node_modules relative to this package
-    join(__dirname, "..", "node_modules", packageName, "bin", binaryName),
-    // Global node_modules
-    join(__dirname, "..", "..", "..", packageName, "bin", binaryName),
+  const candidates = [
+    join(__dirname, "..", "node_modules", pkg, "bin", bin),
+    join(__dirname, "..", "..", "..", pkg, "bin", bin),
   ];
+  return candidates.find((p) => existsSync(p)) ?? null;
+}
 
-  for (const altPath of alternativePaths) {
-    if (existsSync(altPath)) {
-      return altPath;
-    }
+function fail(lines: string[]): never {
+  for (const line of lines) {
+    console.error(line);
   }
-
-  // Provide helpful error message
-  console.error(`Binary not found for ${platform}-${arch}`);
-  console.error("");
-  console.error("The platform-specific package may not have been installed correctly.");
-  console.error("Try reinstalling:");
-  console.error("  npm uninstall @claudeskillspro/skillterm && npm install @claudeskillspro/skillterm");
-  console.error("");
-  console.error("Or install skillterm directly via cargo:");
-  console.error("  cargo install skillterm");
   process.exit(1);
 }
 
-/**
- * Main entry point - execute the skillterm binary with passed arguments
- */
-function main(): void {
-  const binaryPath = getBinaryPath();
-  const args = process.argv.slice(2);
-
-  const result = spawnSync(binaryPath, args, {
-    stdio: "inherit",
-    shell: false,
-  });
-
-  if (result.error) {
-    // Handle specific error types
-    if ((result.error as NodeJS.ErrnoException).code === "ENOENT") {
-      console.error(`Failed to execute skillterm: binary not found at ${binaryPath}`);
-    } else if ((result.error as NodeJS.ErrnoException).code === "EACCES") {
-      console.error(`Failed to execute skillterm: permission denied for ${binaryPath}`);
-    } else {
-      console.error(`Failed to execute skillterm: ${result.error.message}`);
-    }
-    process.exit(1);
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const binary = findBinary();
+  if (!binary) {
+    const key = `${process.platform}-${process.arch}`;
+    fail(
+      SUPPORTED.includes(key) || process.env.SKILLTERM_BINARY
+        ? [
+            `skillterm: the binary for ${key} is missing (${process.env.SKILLTERM_BINARY ?? platformPackage()}).`,
+            "npm may have skipped optional dependencies (--no-optional / --omit=optional). Reinstall with:",
+            "  npm install -g @agentskillspro/skillterm",
+            "Or install another way: cargo install skillterm",
+          ]
+        : [
+            `skillterm: no prebuilt binary for ${key}. Supported: ${SUPPORTED.join(", ")}.`,
+            "Install from source instead: cargo install skillterm",
+          ],
+    );
   }
 
-  // Exit with the same code as the child process
+  const result = spawnSync(binary, argv, { stdio: "inherit", shell: false, windowsHide: false });
+
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    fail([`skillterm: failed to run ${binary}: ${code ?? ""} ${result.error.message}`.trim()]);
+  }
+
+  if (result.signal) {
+    // Re-raise so the parent shell sees the same signal (e.g. Ctrl+C).
+    process.kill(process.pid, result.signal);
+    return;
+  }
   process.exit(result.status ?? 1);
 }
 
-main();
+if (require.main === module) {
+  main();
+}

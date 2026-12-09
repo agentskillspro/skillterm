@@ -1,120 +1,206 @@
-//! List command - shows installed skills
+//! `skillterm list`: installed skills across your agents' folders.
 
-use anyhow::{Context, Result};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::skill::Skill;
+use anyhow::Result;
+use clap::{Args, ValueEnum};
+use serde::Serialize;
 
-/// Run the list command
-pub fn run(tag: Option<String>, json: bool, skills_dir: Option<PathBuf>) -> Result<()> {
-    let skills_dir = get_skills_dir(skills_dir)?;
+use super::update::{self, Status};
+use crate::app::App;
+use crate::{Format, paths, ui};
 
-    let skills = Skill::load_all(&skills_dir)?;
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq, Default)]
+pub enum Sort {
+    #[default]
+    Name,
+    Updated,
+    Size,
+}
 
-    // Filter by tag if specified
-    let skills: Vec<_> = if let Some(ref tag) = tag {
-        skills
-            .into_iter()
-            .filter(|s| s.metadata.get_tags().iter().any(|t| t == tag))
-            .collect()
+#[derive(Args)]
+pub struct Opts {
+    /// Only skills with a newer version available
+    #[arg(long)]
+    pub outdated: bool,
+
+    /// Only skills with this tag
+    #[arg(long, visible_alias = "category")]
+    pub tag: Option<String>,
+
+    /// Sort order
+    #[arg(long, value_enum, default_value_t = Sort::Name)]
+    pub sort: Sort,
+
+    /// Output format
+    #[arg(long, value_enum, default_value_t = Format::Table)]
+    pub format: Format,
+
+    /// Shorthand for --format json
+    #[arg(long)]
+    pub json: bool,
+
+    /// Only this skills folder
+    #[arg(long, value_name = "DIR")]
+    pub skills_dir: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct Row {
+    name: String,
+    description: String,
+    version: Option<String>,
+    source: Option<String>,
+    tags: Vec<String>,
+    path: String,
+    size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+}
+
+pub async fn run(app: &App, o: Opts) -> Result<()> {
+    let format = if o.json { Format::Json } else { o.format };
+    let dirs = app.read_dirs(o.skills_dir.as_deref())?;
+    let mut items = update::tracked(&dirs);
+    if let Some(tag) = &o.tag {
+        items.retain(|t| {
+            t.skill
+                .metadata
+                .get_tags()
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(tag))
+        });
+    }
+    match o.sort {
+        Sort::Name => items.sort_by_key(|t| t.skill.dir_name()),
+        Sort::Size => items.sort_by_key(|t| std::cmp::Reverse(t.skill.total_size)),
+        Sort::Updated => items.sort_by_key(|t| {
+            std::cmp::Reverse(
+                std::fs::metadata(t.skill.path.join("SKILL.md"))
+                    .and_then(|m| m.modified())
+                    .ok(),
+            )
+        }),
+    }
+
+    let statuses: Vec<Option<Status>> = if o.outdated {
+        let spinner = ui::Spinner::start("Checking for updates");
+        let s = update::check(app, &items).await;
+        spinner.stop();
+        s.into_iter().map(Some).collect()
     } else {
-        skills
+        vec![None; items.len()]
     };
 
-    if json {
-        print_json(&skills)?;
-    } else {
-        print_table(&skills, &skills_dir);
-    }
-
-    Ok(())
-}
-
-/// Get skills directory
-fn get_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = explicit_dir {
-        return Ok(dir);
-    }
-
-    let home = dirs::home_dir().context("Could not determine home directory")?;
-    Ok(home.join(".skillterm").join("skills"))
-}
-
-/// Print skills as JSON
-fn print_json(skills: &[Skill]) -> Result<()> {
-    #[derive(serde::Serialize)]
-    struct SkillInfo {
-        name: String,
-        version: String,
-        tool_version: Option<String>,
-        api_version: Option<String>,
-        generated: Option<String>,
-        tags: Vec<String>,
-        path: String,
-        size: u64,
-        reference_files: Vec<String>,
-    }
-
-    let info: Vec<SkillInfo> = skills
+    let rows: Vec<(Row, Option<Status>)> = items
         .iter()
-        .map(|s| SkillInfo {
-            name: s.metadata.name.clone(),
-            version: s.metadata.get_version().unwrap_or_default(),
-            tool_version: s.metadata.get_tool_version(),
-            api_version: s.metadata.get_api_version(),
-            generated: s.metadata.get_generated(),
-            tags: s.metadata.get_tags(),
-            path: s.path.display().to_string(),
-            size: s.total_size,
-            reference_files: s.reference_files.clone(),
+        .zip(statuses)
+        .filter(|(_, s)| !o.outdated || matches!(s, Some(Status::Outdated(_))))
+        .map(|(t, s)| {
+            let version = t
+                .record
+                .as_ref()
+                .and_then(|r| r.origin.version.clone())
+                .or_else(|| t.skill.metadata.get_version());
+            (
+                Row {
+                    name: t.skill.dir_name(),
+                    description: t.skill.metadata.description.trim().to_string(),
+                    version,
+                    source: t.record.as_ref().map(|r| source_label(&r.origin)),
+                    tags: t.skill.metadata.get_tags(),
+                    path: t.skill.path.display().to_string(),
+                    size: t.skill.total_size,
+                    status: s.as_ref().map(Status::label),
+                },
+                s,
+            )
         })
         .collect();
 
-    println!("{}", serde_json::to_string_pretty(&info)?);
+    match format {
+        Format::Json => {
+            let v: Vec<&Row> = rows.iter().map(|(r, _)| r).collect();
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        Format::Plain => {
+            for (r, _) in &rows {
+                println!("{}\t{}", r.name, r.path);
+            }
+        }
+        Format::Table => {
+            if rows.is_empty() {
+                if o.outdated {
+                    println!("{} Everything is up to date.", ui::green("✓"));
+                } else {
+                    let (target, _) = paths::resolve_target(o.skills_dir.as_deref(), &app.cfg)?;
+                    println!(
+                        "No skills installed yet (looked in {}).",
+                        dirs.iter()
+                            .map(|d| paths::display(d))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    println!();
+                    println!("  Get one:   {}", ui::cmd("skillterm search <topic>"));
+                    println!("  Make one:  {}", ui::cmd("skillterm generate <tool>"));
+                    println!("  New skills go to {}", paths::display(&target));
+                }
+                return Ok(());
+            }
+            let table: Vec<Vec<String>> = rows
+                .iter()
+                .map(|(r, s)| {
+                    let mut v = vec![
+                        ui::bold(&r.name),
+                        r.version.clone().unwrap_or_else(|| "-".into()),
+                        r.source.clone().unwrap_or_else(|| "-".into()),
+                    ];
+                    if o.outdated {
+                        v.push(s.as_ref().map(Status::label).unwrap_or_default());
+                    }
+                    v.push(ui::truncate(
+                        r.description.split(". ").next().unwrap_or(""),
+                        60,
+                    ));
+                    v
+                })
+                .collect();
+            let headers: &[&str] = if o.outdated {
+                &["NAME", "VERSION", "SOURCE", "STATUS", "DESCRIPTION"]
+            } else {
+                &["NAME", "VERSION", "SOURCE", "DESCRIPTION"]
+            };
+            print!("{}", ui::table(headers, &table));
+            if o.outdated {
+                println!();
+                println!("Update with: {}", ui::cmd("skillterm update --all"));
+            } else if !ui::quiet() {
+                println!();
+                println!(
+                    "{}",
+                    ui::dim(&format!(
+                        "{} skill(s) in {}",
+                        rows.len(),
+                        dirs.iter()
+                            .map(|d| paths::display(d))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                );
+            }
+        }
+    }
     Ok(())
 }
 
-/// Print skills as table
-fn print_table(skills: &[Skill], skills_dir: &Path) {
-    if skills.is_empty() {
-        println!("No skills installed.");
-        println!();
-        println!("Generate a skill with:");
-        println!("  skillterm generate <tool-name>");
-        println!();
-        println!("Skills directory: {}", skills_dir.display());
-        return;
+fn source_label(o: &skillterm_registry::Origin) -> String {
+    match o.kind.as_str() {
+        "index" => o.location.clone(),
+        "pro" => "pro".into(),
+        "github" => format!("gh:{}", o.location),
+        "git" => "git".into(),
+        "generated" => format!("generated ({})", o.location),
+        other => other.to_string(),
     }
-
-    println!();
-    println!("Installed Skills:");
-    println!();
-
-    // Header
-    println!(
-        "{:<15} {:<10} {:<12} {:<12} TAGS",
-        "NAME", "VERSION", "TOOL-VER", "GENERATED"
-    );
-    println!("{}", "-".repeat(70));
-
-    // Rows
-    for skill in skills {
-        let generated = skill
-            .metadata
-            .get_generated()
-            .unwrap_or_else(|| "-".to_string());
-
-        println!(
-            "{:<15} {:<10} {:<12} {:<12} {}",
-            skill.metadata.name,
-            skill.metadata.get_version().unwrap_or_else(|| "-".to_string()),
-            skill.displayed_version(),
-            generated,
-            skill.tags_display()
-        );
-    }
-
-    println!();
-    println!("Total: {} skill(s)", skills.len());
-    println!("Location: {}", skills_dir.display());
 }

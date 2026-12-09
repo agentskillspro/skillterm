@@ -1,12 +1,17 @@
 [package]
 name = "skillterm-registry"
-description = "Async client for the ClaudeSkillPro skill registry — search, fetch, and download verified Claude Agent Skills."
+description = "Find, fetch and verify Agent Skills (SKILL.md): community index on GitHub, AgentSkillsPro registry, GitHub repos, git URLs and local paths."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/skillterm-registry"
 authors.workspace = true
+keywords = ["skills", "registry", "claude", "agent", "skill-md"]
+categories = ["api-bindings", "development-tools"]
+readme = "README.md"
 
 [dependencies]
 reqwest = { workspace = true }
@@ -14,6 +19,19 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+zstd = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+ed25519-dalek = { workspace = true }
+tempfile = { workspace = true }
+which = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true }
+wiremock = { workspace = true }
+ed25519-dalek = { workspace = true, features = ["rand_core"] }
+rand = "0.8"

@@ -1,0 +1,9 @@
+# frozen_string_literal: true
+
+# RubyGems runs this "extension" during `gem install` (Gem::Ext::RakeBuilder).
+# It only downloads and verifies the prebuilt binary; nothing is compiled.
+task default: :install
+
+task :install do
+  load File.expand_path("install_binary.rb", __dir__)
+end

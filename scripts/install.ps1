@@ -1,280 +1,118 @@
-# Skillterm installer for Windows
-# Usage: irm https://raw.githubusercontent.com/claudeskillspro/skillterm/main/scripts/install.ps1 | iex
-# Or: .\install.ps1 [-Version <version>] [-InstallDir <path>] [-Force]
+# skillterm installer for Windows (x86_64).
+#
+#   irm https://skillterm.agentskillspro.com/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://skillterm.agentskillspro.com/install.ps1))) -Version v0.1.0
+#   .\install.ps1 [-Version v0.1.0] [-InstallDir <path>] [-NoModifyPath]
+#
+# Downloads skillterm-<version>-x86_64-pc-windows-msvc.zip from GitHub
+# releases, verifies it against the published .sha256 file (and refuses to
+# install on mismatch), and installs skillterm.exe to
+# %USERPROFILE%\.local\bin (or $env:SKILLTERM_INSTALL_DIR).
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $false)]
-    [string]$Version,
-
-    [Parameter(Mandatory = $false)]
-    [string]$InstallDir,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$Force,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$UseCargo,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$SkipPathCheck
+    [string]$Version = $env:SKILLTERM_VERSION,
+    [string]$InstallDir = $env:SKILLTERM_INSTALL_DIR,
+    [switch]$NoModifyPath
 )
 
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'  # Faster downloads
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-# Configuration
-$GithubRepo = "claudeskillspro/skillterm"
-$BinaryName = "skillterm.exe"
+$Repo = 'agentskillspro/skillterm'
+$Headers = @{ 'User-Agent' = 'skillterm-installer' }
 
-# Set install directory
-if ($InstallDir) {
-    $InstallPath = $InstallDir
-} elseif ($env:SKILLTERM_INSTALL_DIR) {
-    $InstallPath = $env:SKILLTERM_INSTALL_DIR
-} else {
-    $InstallPath = "$env:LOCALAPPDATA\skillterm\bin"
+function Write-Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Green }
+
+function Stop-Install([string]$Message) {
+    Write-Host "error: $Message" -ForegroundColor Red
+    Write-Host ''
+    Write-Host 'You can also build from source with Rust (https://rustup.rs):'
+    Write-Host '  cargo install skillterm'
+    throw "skillterm install failed: $Message"
 }
 
-function Write-Info { param($Message) Write-Host "[INFO] $Message" -ForegroundColor Green }
-function Write-Warn { param($Message) Write-Host "[WARN] $Message" -ForegroundColor Yellow }
-function Write-Err { param($Message) Write-Host "[ERROR] $Message" -ForegroundColor Red }
-function Write-Step { param($Message) Write-Host "==> $Message" -ForegroundColor Cyan }
-
-function Get-Architecture {
-    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+function Get-Target {
+    $arch = $env:PROCESSOR_ARCHITEW6432
+    if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
     switch ($arch) {
-        'X64' { return 'x86_64' }
-        'Arm64' { return 'arm64' }
-        default {
-            Write-Err "Unsupported architecture: $arch"
-            exit 1
-        }
+        'AMD64' { return 'x86_64-pc-windows-msvc' }
+        # Windows on Arm runs x64 binaries through emulation.
+        'ARM64' { return 'x86_64-pc-windows-msvc' }
+        default { Stop-Install "no prebuilt skillterm for Windows $arch" }
     }
 }
 
-function Get-LatestVersion {
-    $url = "https://api.github.com/repos/$GithubRepo/releases/latest"
-    try {
-        $headers = @{ 'User-Agent' = 'skillterm-installer' }
-        $release = Invoke-RestMethod -Uri $url -Headers $headers
-        return $release.tag_name
-    }
-    catch {
-        Write-Err "Failed to fetch latest version: $_"
-        return $null
-    }
-}
-
-function Install-ViaCargo {
-    Write-Step "Installing via cargo..."
-
-    if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
-        Write-Err "Cargo not found."
-        Write-Host ""
-        Write-Host "Install Rust from https://rustup.rs:"
-        Write-Host "  winget install Rustlang.Rustup"
-        Write-Host "  # Or visit https://rustup.rs"
-        Write-Host ""
-        Write-Host "Then run this installer again, or install directly:"
-        Write-Host "  cargo install skillterm"
-        exit 1
-    }
-
-    & cargo install skillterm
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "cargo install failed"
-        exit 1
-    }
-
-    Write-Info "Installed via cargo"
-}
-
-function Install-Binary {
-    param(
-        [string]$Version,
-        [string]$Arch
-    )
-
-    $assetName = "skillterm-windows-$Arch.zip"
-    $downloadUrl = "https://github.com/$GithubRepo/releases/download/$Version/$assetName"
-
-    $tempDir = Join-Path $env:TEMP ([System.Guid]::NewGuid().ToString())
-    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
-
-    $zipPath = Join-Path $tempDir $assetName
-
-    try {
-        Write-Step "Downloading $assetName $Version..."
-        Write-Host "  From: $downloadUrl"
-
-        $headers = @{ 'User-Agent' = 'skillterm-installer' }
-        Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -Headers $headers -UseBasicParsing
-
-        Write-Step "Extracting..."
-        Expand-Archive -Path $zipPath -DestinationPath $tempDir -Force
-
-        # Create install directory
-        if (!(Test-Path $InstallPath)) {
-            New-Item -ItemType Directory -Path $InstallPath -Force | Out-Null
-        }
-
-        # Find and copy binary
-        $binaryPath = Join-Path $tempDir $BinaryName
-        if (!(Test-Path $binaryPath)) {
-            # Try to find it recursively
-            $binaryPath = Get-ChildItem -Path $tempDir -Filter $BinaryName -Recurse |
-                          Select-Object -First 1 -ExpandProperty FullName
-        }
-
-        if (!$binaryPath -or !(Test-Path $binaryPath)) {
-            Write-Err "Binary not found in archive"
-            return $false
-        }
-
-        Copy-Item -Path $binaryPath -Destination $InstallPath -Force
-        Write-Info "Installed to $InstallPath\$BinaryName"
-        return $true
-    }
-    catch {
-        Write-Warn "Binary download failed: $_"
-        return $false
-    }
-    finally {
-        Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Add-ToPath {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-
-    if ($userPath -like "*$InstallPath*") {
-        return $true
-    }
-
-    Write-Host ""
-    Write-Warn "$InstallPath is not in your PATH"
-    Write-Host ""
-
-    $response = Read-Host "Add to PATH? (Y/n)"
-    if ($response -eq '' -or $response -eq 'Y' -or $response -eq 'y') {
-        try {
-            [Environment]::SetEnvironmentVariable(
-                'Path',
-                "$userPath;$InstallPath",
-                'User'
-            )
-            $env:Path = "$env:Path;$InstallPath"
-            Write-Info "Added to PATH"
-            Write-Host "  Note: Restart your terminal for changes to take full effect"
-            return $true
-        }
-        catch {
-            Write-Warn "Failed to update PATH: $_"
-            Write-Host ""
-            Write-Host "Add this directory to your PATH manually:"
-            Write-Host "  $InstallPath"
-            return $false
-        }
-    }
-    else {
-        Write-Host ""
-        Write-Host "Add this directory to your PATH manually:"
-        Write-Host "  $InstallPath"
-        return $false
-    }
-}
-
-function Show-ShellSetup {
-    Write-Host ""
-    Write-Host "To enable shell integration, add to your PowerShell profile:"
-    Write-Host ""
-    Write-Host "  # In `$PROFILE (run: notepad `$PROFILE)"
-    Write-Host "  Invoke-Expression (skillterm init powershell | Out-String)"
-    Write-Host ""
-    Write-Host "For other shells (Git Bash, WSL), see: skillterm init --help"
-    Write-Host ""
-}
-
-function Show-Banner {
-    Write-Host ""
-    Write-Host "  +-------------------------------------+" -ForegroundColor Blue
-    Write-Host "  |     Skillterm Installer             |" -ForegroundColor Blue
-    Write-Host "  |     AI-powered CLI skills           |" -ForegroundColor Blue
-    Write-Host "  +-------------------------------------+" -ForegroundColor Blue
-    Write-Host ""
-}
-
-# Main installation logic
 function Install-Skillterm {
-    Show-Banner
+    if (-not $InstallDir) { $InstallDir = Join-Path $HOME '.local\bin' }
+    $target = Get-Target
 
-    # Check if already installed
-    if (!$Force -and (Get-Command skillterm -ErrorAction SilentlyContinue)) {
-        $currentVersion = & skillterm --version 2>$null | Select-Object -First 1
-        Write-Info "skillterm is already installed: $currentVersion"
-        Write-Host "Use -Force to reinstall"
-        return
+    if (-not $Version) {
+        Write-Step 'Looking up the latest release'
+        try {
+            $Version = (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $Headers).tag_name
+        } catch {
+            Stop-Install "could not look up the latest release: $($_.Exception.Message). Pass -Version vX.Y.Z."
+        }
+    }
+    $ver = $Version.TrimStart('v')
+    if ($ver -notmatch '^\d+\.\d+\.\d+') { Stop-Install "invalid version '$Version' (expected vX.Y.Z)" }
+
+    $asset = "skillterm-$ver-$target.zip"
+    $base = "https://github.com/$Repo/releases/download/v$ver"
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("skillterm-" + [Guid]::NewGuid())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+
+    try {
+        Write-Step "Downloading skillterm v$ver for $target"
+        $zip = Join-Path $tmp $asset
+        $sumFile = "$zip.sha256"
+        try {
+            Invoke-WebRequest -Uri "$base/$asset" -OutFile $zip -Headers $Headers -UseBasicParsing
+            Invoke-WebRequest -Uri "$base/$asset.sha256" -OutFile $sumFile -Headers $Headers -UseBasicParsing
+        } catch {
+            Stop-Install "download failed: $base/$asset ($($_.Exception.Message))"
+        }
+
+        $expected = ((Get-Content -Raw $sumFile).Trim() -split '\s+')[0].ToLowerInvariant()
+        $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+        if ($expected -notmatch '^[0-9a-f]{64}$' -or $expected -ne $actual) {
+            Stop-Install "checksum mismatch for $asset (expected $expected, got $actual). Not installing."
+        }
+        Write-Step "Checksum verified (sha256 $actual)"
+
+        $extract = Join-Path $tmp 'extract'
+        Expand-Archive -Path $zip -DestinationPath $extract -Force
+        $exe = Join-Path $extract 'skillterm.exe'
+        if (-not (Test-Path $exe)) { Stop-Install "skillterm.exe not found in $asset" }
+
+        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+        $dest = Join-Path $InstallDir 'skillterm.exe'
+        Copy-Item -Path $exe -Destination $dest -Force
+        Write-Step "Installed $(& $dest --version) to $dest"
+    } finally {
+        Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
     }
 
-    # Force cargo if requested
-    if ($UseCargo) {
-        Install-ViaCargo
-        return
-    }
-
-    $arch = Get-Architecture
-    Write-Info "Platform: Windows, Architecture: $arch"
-    Write-Info "Install directory: $InstallPath"
-
-    # Get version
-    $targetVersion = $Version
-    if (!$targetVersion) {
-        $targetVersion = $env:SKILLTERM_VERSION
-    }
-    if (!$targetVersion) {
-        Write-Step "Fetching latest version..."
-        $targetVersion = Get-LatestVersion
-        if (!$targetVersion) {
-            Write-Warn "Could not determine latest version, falling back to cargo"
-            Install-ViaCargo
-            return
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $onPath = ($userPath -split ';') -contains $InstallDir -or ($env:Path -split ';') -contains $InstallDir
+    if (-not $onPath) {
+        if ($NoModifyPath) {
+            Write-Host ''
+            Write-Host "warning: $InstallDir is not on your PATH. Add it with:" -ForegroundColor Yellow
+            Write-Host "  [Environment]::SetEnvironmentVariable('Path', `"$InstallDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+        } else {
+            [Environment]::SetEnvironmentVariable('Path', "$InstallDir;$userPath", 'User')
+            $env:Path = "$InstallDir;$env:Path"
+            Write-Step "Added $InstallDir to your user PATH (open a new terminal to pick it up)"
         }
     }
 
-    Write-Info "Version: $targetVersion"
-
-    # Try binary download first
-    $success = Install-Binary -Version $targetVersion -Arch $arch
-
-    if (!$success) {
-        Write-Warn "Binary download failed, falling back to cargo"
-        Install-ViaCargo
-        return
-    }
-
-    # Add to PATH
-    if (!$SkipPathCheck) {
-        Add-ToPath | Out-Null
-    }
-
-    # Verify installation
-    Write-Host ""
-    $binaryFullPath = Join-Path $InstallPath $BinaryName
-    if (Test-Path $binaryFullPath) {
-        Write-Info "Installation complete!"
-        & $binaryFullPath --version
-    }
-    elseif (Get-Command skillterm -ErrorAction SilentlyContinue) {
-        Write-Info "Installation complete!"
-        & skillterm --version
-    }
-    else {
-        Write-Warn "Installation may have issues - binary not found"
-    }
-
-    Show-ShellSetup
+    Write-Host ''
+    Write-Host 'Next steps:'
+    Write-Host '  skillterm doctor                                       # check your LLM and skills folders'
+    Write-Host '  Add to $PROFILE: Invoke-Expression (& skillterm init powershell | Out-String)'
 }
 
-# Run installation
 Install-Skillterm

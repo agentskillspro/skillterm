@@ -1,17 +1,28 @@
 [package]
 name = "skillterm-agent"
-description = "Agent runtime for skillterm - executes headless Claude Code/Codex to generate Claude Agent Skills."
+description = "LLM backends for skillterm: Anthropic and OpenAI-compatible APIs plus headless agent CLIs (Claude Code, Codex, Gemini CLI, opencode, Cursor)."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/skillterm-agent"
 authors.workspace = true
+keywords = ["llm", "anthropic", "claude", "codex", "agent"]
+categories = ["api-bindings", "development-tools"]
+readme = "README.md"
 
 [dependencies]
 tokio = { workspace = true }
+async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-async-trait = "0.1"
+reqwest = { workspace = true }
+which = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+wiremock = { workspace = true }

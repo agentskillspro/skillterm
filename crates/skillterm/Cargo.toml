@@ -1,15 +1,18 @@
 [package]
 name = "skillterm"
-description = "Agentic terminal assistant that generates Claude Agent Skills (SKILL.md) from docs and man pages, and installs verified skills from the ClaudeSkillPro registry."
+description = "Make your coding agent fluent in any CLI: generate verified SKILL.md files from --help, man pages or docs with your own LLM, install community skills, and turn plain English into shell commands."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation.workspace = true
 authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
-readme = "../../README.md"
+readme = "README.md"
+include = ["src/**/*", "skills/**/*", "README.md", "LICENSE", "build.rs"]
 
 [[bin]]
 name = "skillterm"
@@ -20,6 +23,7 @@ skillterm-agent = { workspace = true }
 skillterm-registry = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 dirs = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
@@ -27,5 +31,25 @@ tracing-subscriber = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+toml = { workspace = true }
+reqwest = { workspace = true }
+html2text = { workspace = true }
+which = { workspace = true }
+tempfile = { workspace = true }
+indicatif = "0.17"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+assert_cmd = { workspace = true }
+predicates = { workspace = true }
+wiremock = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+zstd = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }

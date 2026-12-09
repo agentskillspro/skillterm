@@ -4,31 +4,39 @@
 //! Agent Skills specification (https://agentskills.io/specification).
 
 use anyhow::{Context, Result};
+use clap::Args;
 use std::fs;
 use std::path::PathBuf;
 
+use crate::app::App;
 use crate::skill::Skill;
 
+#[derive(Args)]
+pub struct Opts {
+    /// Skill to migrate (default: all)
+    pub skill: Option<String>,
+
+    /// Show what would change without writing
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Only this skills folder
+    #[arg(long, value_name = "DIR")]
+    pub skills_dir: Option<PathBuf>,
+}
+
 /// Run the migrate command
-pub fn run(
-    skill_name: Option<String>,
-    dry_run: bool,
-    skills_dir: Option<PathBuf>,
-) -> Result<()> {
-    let skills_dir = get_skills_dir(skills_dir)?;
-
-    if !skills_dir.exists() {
-        println!("Skills directory does not exist: {}", skills_dir.display());
-        println!("No skills to migrate.");
-        return Ok(());
-    }
-
-    let skills = if let Some(name) = skill_name {
-        // Migrate specific skill
-        vec![Skill::get(&name, &skills_dir)?]
+pub fn run(app: &App, o: Opts) -> Result<()> {
+    let dry_run = o.dry_run;
+    let dirs = app.read_dirs(o.skills_dir.as_deref())?;
+    let skills = if let Some(name) = o.skill {
+        vec![Skill::find(&name, &dirs)?]
     } else {
-        // Migrate all skills
-        Skill::load_all(&skills_dir)?
+        let mut all = Vec::new();
+        for d in &dirs {
+            all.extend(Skill::load_all(d)?);
+        }
+        all
     };
 
     if skills.is_empty() {
@@ -72,16 +80,6 @@ pub fn run(
     }
 
     Ok(())
-}
-
-/// Get skills directory
-fn get_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = explicit_dir {
-        return Ok(dir);
-    }
-
-    let home = dirs::home_dir().context("Could not determine home directory")?;
-    Ok(home.join(".skillterm").join("skills"))
 }
 
 /// Print what would change during migration
@@ -137,7 +135,10 @@ fn migrate_skill(skill: &Skill) -> Result<()> {
     let yaml = serde_yaml::to_string(&migrated)?;
 
     // Build new file content
-    let new_content = format!("---\n{}---{}", yaml, body);
+    let mut new_content = format!("---\n{}---{}", yaml, body);
+    if !new_content.ends_with('\n') {
+        new_content.push('\n');
+    }
 
     // Write back
     fs::write(&skill_file, new_content)

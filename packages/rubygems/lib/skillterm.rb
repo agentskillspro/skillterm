@@ -3,9 +3,10 @@
 require "open3"
 require "rbconfig"
 
-# Skillterm - AI-powered CLI skill generator using Claude Code agents
+# skillterm: make your coding agent fluent in any CLI.
 #
-# This module provides a Ruby wrapper for the skillterm binary.
+# Ruby helpers for the native skillterm binary that this gem installs at
+# `gem install` time (see ext/skillterm/install_binary.rb).
 #
 # @example Running skillterm
 #   Skillterm.run("--version")
@@ -78,27 +79,23 @@ module Skillterm
     def find_binary
       binary_name = windows? ? "skillterm.exe" : "skillterm"
 
-      # Check in gem's exe directory (installed by extconf.rb)
-      gem_bin = File.join(__dir__, "..", "exe", "skillterm-bin")
-      return gem_bin if File.executable?(gem_bin)
-
-      # Check alternative gem location
-      gem_bin_alt = File.join(__dir__, "..", "exe", binary_name)
-      return gem_bin_alt if File.executable?(gem_bin_alt)
+      # Installed by ext/skillterm/install_binary.rb.
+      gem_bin = File.join(__dir__, "..", "exe", windows? ? "skillterm-bin.exe" : "skillterm-bin")
+      return File.expand_path(gem_bin) if File.executable?(gem_bin)
 
       # Check in user's local bin
       local_bin = File.join(Dir.home, ".local", "bin", binary_name)
-      return local_bin if File.executable?(local_bin)
+      return local_bin if File.executable?(local_bin) && native?(local_bin)
 
       # Check in cargo bin
       cargo_bin = File.join(Dir.home, ".cargo", "bin", binary_name)
-      return cargo_bin if File.executable?(cargo_bin)
+      return cargo_bin if File.executable?(cargo_bin) && native?(cargo_bin)
 
       # Check system PATH
       path_dirs = ENV["PATH"]&.split(File::PATH_SEPARATOR) || []
       path_dirs.each do |dir|
         bin_path = File.join(dir, binary_name)
-        return bin_path if File.executable?(bin_path)
+        return bin_path if File.executable?(bin_path) && native?(bin_path)
       end
 
       raise BinaryNotFoundError, <<~MSG
@@ -116,6 +113,14 @@ module Skillterm
         Or install via cargo:
           cargo install skillterm
       MSG
+    end
+
+    # True unless the file is a script (the RubyGems binstub for this gem is a
+    # Ruby script named `skillterm`; exec-ing it would loop forever).
+    def native?(path)
+      File.open(path, "rb") { |f| f.read(2) } != "#!"
+    rescue StandardError
+      false
     end
 
     def windows?

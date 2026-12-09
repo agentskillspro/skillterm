@@ -1,15 +1,21 @@
 {
   "name": "${PKG_NAME}",
   "version": "${PKG_VERSION}",
-  "description": "skillterm binary for ${PKG_OS}-${PKG_ARCH}",
+  "description": "The skillterm binary for ${PKG_OS}-${PKG_ARCH} (${PKG_TARGET}). Install @agentskillspro/skillterm instead.",
   "license": "MIT",
+  "author": "AgentSkillsPro <contact@agentskillspro.com>",
+  "homepage": "https://skillterm.agentskillspro.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/claudeskillspro/skillterm.git"
+    "url": "git+https://github.com/agentskillspro/skillterm.git"
   },
   "os": ["${PKG_OS}"],
   "cpu": ["${PKG_ARCH}"],
-  "files": ["bin"],
+  "files": ["bin", "LICENSE", "README.md"],
+  "preferUnplugged": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=16"
   }

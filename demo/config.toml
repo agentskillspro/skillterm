@@ -1,0 +1,5 @@
+# Demo config: the community registry is served from a local checkout.
+[[registries]]
+name = "community"
+kind = "index"
+url = "/srv/skillterm-registry/index.json"

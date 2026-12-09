@@ -187,7 +187,12 @@ impl SkillMetadata {
         }
         if !self.tags.is_empty() {
             metadata.entry("tags".to_string()).or_insert_with(|| {
-                JsonValue::Array(self.tags.iter().map(|t| JsonValue::String(t.clone())).collect())
+                JsonValue::Array(
+                    self.tags
+                        .iter()
+                        .map(|t| JsonValue::String(t.clone()))
+                        .collect(),
+                )
             });
         }
         if let Some(v) = &self.argument_hint {
@@ -219,11 +224,8 @@ impl SkillMetadata {
         }
     }
 
-    /// Validate skill metadata according to Agent Skills spec
-    // Kept as public spec-validation API surface; exercised by unit tests and
-    // available to callers (e.g. lint/publish tooling) even if no command wires
-    // it yet. Pairs with pruf validation in the ClaudeSkillPro toolchain.
-    #[allow(dead_code)]
+    /// Validate skill metadata according to the Agent Skills spec.
+    /// Returns human-readable problems; empty means valid.
     pub fn validate(&self) -> Vec<String> {
         let mut warnings = Vec::new();
 
@@ -231,10 +233,7 @@ impl SkillMetadata {
         if self.name.is_empty() {
             warnings.push("name is required".to_string());
         } else if self.name.len() > 64 {
-            warnings.push(format!(
-                "name exceeds 64 characters ({})",
-                self.name.len()
-            ));
+            warnings.push(format!("name exceeds 64 characters ({})", self.name.len()));
         } else {
             // Check for valid characters
             let valid_chars = self
@@ -242,7 +241,9 @@ impl SkillMetadata {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
             if !valid_chars {
-                warnings.push("name must only contain lowercase letters, numbers, and hyphens".to_string());
+                warnings.push(
+                    "name must only contain lowercase letters, numbers, and hyphens".to_string(),
+                );
             }
             if self.name.starts_with('-') || self.name.ends_with('-') {
                 warnings.push("name must not start or end with a hyphen".to_string());
@@ -274,7 +275,9 @@ impl SkillMetadata {
 
         // Legacy field warnings
         if self.has_legacy_fields() {
-            warnings.push("uses legacy root-level fields; run 'skillterm migrate' to update".to_string());
+            warnings.push(
+                "uses legacy root-level fields; run 'skillterm migrate' to update".to_string(),
+            );
         }
 
         warnings
@@ -313,8 +316,7 @@ impl Skill {
                     entry.ok().and_then(|e| {
                         let path = e.path();
                         if path.extension().is_some_and(|ext| ext == "md") {
-                            path.file_name()
-                                .map(|n| n.to_string_lossy().to_string())
+                            path.file_name().map(|n| n.to_string_lossy().to_string())
                         } else {
                             None
                         }
@@ -371,23 +373,30 @@ impl Skill {
         Ok(skills)
     }
 
-    /// Get a single skill by name
-    pub fn get(name: &str, skills_dir: &Path) -> Result<Self> {
-        let skill_dir = skills_dir.join(name);
-
-        if !skill_dir.exists() {
-            anyhow::bail!("Skill '{}' not found", name);
+    /// Find a skill by name in the first directory that has it.
+    pub fn find(name: &str, dirs: &[PathBuf]) -> Result<Self> {
+        crate::paths::skill_dir(Path::new("."), name)?;
+        for d in dirs {
+            if d.join(name).join("SKILL.md").is_file() {
+                return Self::load(&d.join(name));
+            }
         }
-
-        Self::load(&skill_dir)
+        let searched = dirs
+            .iter()
+            .map(|d| crate::paths::display(d))
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "skill '{name}' is not installed (looked in {searched}). Try `skillterm install {name}` or `skillterm generate {name}`"
+        )
     }
 
-    /// Get the displayed version (tool-version or api-version or "n/a")
-    pub fn displayed_version(&self) -> String {
-        self.metadata
-            .get_tool_version()
-            .or_else(|| self.metadata.get_api_version())
-            .unwrap_or_else(|| "n/a".to_string())
+    /// The directory name, which is how agents and skillterm refer to it.
+    pub fn dir_name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| self.metadata.name.clone())
     }
 
     /// Format total size for display
@@ -401,38 +410,16 @@ impl Skill {
         }
     }
 
-    /// Get truncated description for display
-    // Retained display helper for compact skill listings; not wired to a
-    // command path currently.
-    #[allow(dead_code)]
-    pub fn short_description(&self) -> String {
-        let desc = self.metadata.description.replace('\n', " ");
-        if desc.len() > 60 {
-            format!("{}...", &desc[..57])
-        } else {
-            desc
-        }
-    }
-
-    /// Get tags as comma-separated string
-    pub fn tags_display(&self) -> String {
-        let tags = self.metadata.get_tags();
-        if tags.is_empty() {
-            "-".to_string()
-        } else if tags.len() > 3 {
-            format!(
-                "{}, +{}",
-                tags[..3].join(", "),
-                tags.len() - 3
-            )
-        } else {
-            tags.join(", ")
-        }
+    /// First sentence of the description, truncated for tables.
+    pub fn short_description(&self, max: usize) -> String {
+        let desc = self.metadata.description.trim();
+        let first = desc.split(". ").next().unwrap_or(desc);
+        crate::ui::truncate(first.trim_end_matches('.'), max)
     }
 }
 
 /// Parse YAML frontmatter from markdown content
-fn parse_frontmatter(content: &str) -> Result<SkillMetadata> {
+pub fn parse_frontmatter(content: &str) -> Result<SkillMetadata> {
     let content = content.trim();
 
     if !content.starts_with("---") {
@@ -447,8 +434,8 @@ fn parse_frontmatter(content: &str) -> Result<SkillMetadata> {
 
     let yaml_content = &rest[..end_pos].trim();
 
-    let metadata: SkillMetadata = serde_yaml::from_str(yaml_content)
-        .with_context(|| "Failed to parse YAML frontmatter")?;
+    let metadata: SkillMetadata =
+        serde_yaml::from_str(yaml_content).with_context(|| "Failed to parse YAML frontmatter")?;
 
     Ok(metadata)
 }
@@ -463,12 +450,12 @@ fn calculate_dir_size(dir: &Path) -> Result<u64> {
 
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        let path = entry.path();
-
-        if path.is_file() {
-            size += fs::metadata(&path)?.len();
-        } else if path.is_dir() {
-            size += calculate_dir_size(&path)?;
+        // file_type() does not follow symlinks, so link cycles cannot recurse.
+        let ft = entry.file_type()?;
+        if ft.is_file() {
+            size += entry.metadata()?.len();
+        } else if ft.is_dir() {
+            size += calculate_dir_size(&entry.path())?;
         }
     }
 
@@ -575,29 +562,35 @@ Content here
             description: "Has uppercase".to_string(),
             ..Default::default()
         };
-        assert!(invalid_uppercase
-            .validate()
-            .iter()
-            .any(|w| w.contains("lowercase")));
+        assert!(
+            invalid_uppercase
+                .validate()
+                .iter()
+                .any(|w| w.contains("lowercase"))
+        );
 
         let invalid_start_hyphen = SkillMetadata {
             name: "-invalid".to_string(),
             description: "Starts with hyphen".to_string(),
             ..Default::default()
         };
-        assert!(invalid_start_hyphen
-            .validate()
-            .iter()
-            .any(|w| w.contains("start or end")));
+        assert!(
+            invalid_start_hyphen
+                .validate()
+                .iter()
+                .any(|w| w.contains("start or end"))
+        );
 
         let invalid_consecutive = SkillMetadata {
             name: "invalid--name".to_string(),
             description: "Has consecutive hyphens".to_string(),
             ..Default::default()
         };
-        assert!(invalid_consecutive
-            .validate()
-            .iter()
-            .any(|w| w.contains("consecutive")));
+        assert!(
+            invalid_consecutive
+                .validate()
+                .iter()
+                .any(|w| w.contains("consecutive"))
+        );
     }
 }

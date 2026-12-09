@@ -1,0 +1,4 @@
+CHANGELOG.md
+*.gem
+exe/skillterm-bin
+exe/skillterm-bin.exe

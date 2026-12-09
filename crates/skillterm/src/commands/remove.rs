@@ -1,97 +1,87 @@
-//! Remove command - deletes an installed skill
+//! `skillterm remove`: delete an installed skill.
+
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use clap::Args;
 
+use crate::app::App;
 use crate::skill::Skill;
+use crate::{paths, ui};
 
-/// Run the remove command
-pub fn run(name: String, force: bool, dry_run: bool, skills_dir: Option<PathBuf>) -> Result<()> {
-    let skills_dir = get_skills_dir(skills_dir)?;
+#[derive(Args)]
+pub struct Opts {
+    /// Skill to remove
+    pub name: String,
 
-    // Load the skill to verify it exists and get details
-    let skill = Skill::get(&name, &skills_dir)?;
+    /// Don't ask for confirmation
+    #[arg(long, short = 'y', visible_alias = "yes")]
+    pub force: bool,
 
-    // List files that will be removed
-    let files_to_remove = list_files(&skill.path)?;
+    /// Show what would be removed
+    #[arg(long)]
+    pub dry_run: bool,
 
-    if dry_run {
-        println!("Would remove skill '{}':", name);
-        println!();
-        for file in &files_to_remove {
-            println!("  - {}", file);
+    /// Only this skills folder
+    #[arg(long, value_name = "DIR")]
+    pub skills_dir: Option<PathBuf>,
+}
+
+pub fn run(app: &App, o: Opts) -> Result<()> {
+    let dirs = app.read_dirs(o.skills_dir.as_deref())?;
+    let skill = Skill::find(&o.name, &dirs)?;
+    let files = list_files(&skill.path)?;
+    let summary = format!(
+        "{} ({} file{}, {}) at {}",
+        skill.dir_name(),
+        files.len(),
+        if files.len() == 1 { "" } else { "s" },
+        skill.size_display(),
+        paths::display(&skill.path)
+    );
+    if o.dry_run {
+        println!("Would remove {summary}:");
+        for f in &files {
+            println!("  {f}");
         }
-        println!();
-        println!("Total: {} file(s), {}", files_to_remove.len(), skill.size_display());
         return Ok(());
     }
-
-    // Confirm unless --force
-    if !force {
-        println!("Removing skill '{}':", name);
-        println!();
-        for file in &files_to_remove {
-            println!("  - {}", file);
+    if !o.force {
+        if !ui::interactive() {
+            anyhow::bail!("refusing to remove {summary} without confirmation; pass --force");
         }
-        println!();
-        println!("Total: {} file(s), {}", files_to_remove.len(), skill.size_display());
-        println!();
-
-        print!("Are you sure? [y/N] ");
-        io::stdout().flush()?;
-
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-
-        if !input.trim().eq_ignore_ascii_case("y") {
+        if !ui::confirm(&format!("Remove {summary}?"), false) {
             println!("Cancelled.");
             return Ok(());
         }
     }
-
-    // Remove the skill directory
-    fs::remove_dir_all(&skill.path)
-        .with_context(|| format!("Failed to remove skill directory: {}", skill.path.display()))?;
-
-    println!("Skill '{}' removed.", name);
-
+    std::fs::remove_dir_all(&skill.path)
+        .with_context(|| format!("removing {}", paths::display(&skill.path)))?;
+    println!("{} Removed {}", ui::green("✓"), skill.dir_name());
     Ok(())
 }
 
-/// Get skills directory
-fn get_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = explicit_dir {
-        return Ok(dir);
-    }
-
-    let home = dirs::home_dir().context("Could not determine home directory")?;
-    Ok(home.join(".skillterm").join("skills"))
+fn list_files(dir: &Path) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out)?;
+    out.sort();
+    Ok(out)
 }
 
-/// List all files in a directory recursively
-fn list_files(dir: &PathBuf) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-    list_files_recursive(dir, dir, &mut files)?;
-    Ok(files)
-}
-
-fn list_files_recursive(base: &PathBuf, dir: &PathBuf, files: &mut Vec<String>) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        // Get relative path from base
-        let relative = path
-            .strip_prefix(base)
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| path.display().to_string());
-
-        if path.is_file() {
-            files.push(relative);
-        } else if path.is_dir() {
-            list_files_recursive(base, &path, files)?;
+fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let ft = e.file_type()?;
+        if ft.is_dir() {
+            walk(base, &e.path(), out)?;
+        } else {
+            out.push(
+                e.path()
+                    .strip_prefix(base)
+                    .unwrap_or(&e.path())
+                    .display()
+                    .to_string(),
+            );
         }
     }
     Ok(())

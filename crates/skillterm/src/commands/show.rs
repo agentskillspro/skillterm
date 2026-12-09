@@ -1,166 +1,260 @@
-//! Show command - displays skill details
+//! `skillterm show`: details of an installed skill, or a registry listing.
 
-use anyhow::{Context, Result};
-use std::fs;
 use std::path::PathBuf;
 
+use anyhow::Result;
+use clap::Args;
+use serde_json::json;
+
+use crate::app::{App, Registry};
+use crate::installed;
 use crate::skill::Skill;
+use crate::{paths, ui};
 
-/// Run the show command
-pub fn run(name: String, content: bool, json: bool, skills_dir: Option<PathBuf>) -> Result<()> {
-    let skills_dir = get_skills_dir(skills_dir)?;
+#[derive(Args)]
+pub struct Opts {
+    /// Skill name (or registry slug with --registry)
+    pub name: String,
 
-    let skill = Skill::get(&name, &skills_dir)?;
+    /// Look it up in the registries instead of locally
+    #[arg(long)]
+    pub registry: bool,
 
-    if json {
-        print_json(&skill, content)?;
-    } else {
-        print_details(&skill, content)?;
-    }
+    /// Print SKILL.md as-is
+    #[arg(long, visible_alias = "content")]
+    pub raw: bool,
 
-    Ok(())
+    /// Print only the skill's folder path
+    #[arg(long, conflicts_with_all = ["raw", "json"])]
+    pub path: bool,
+
+    /// Output JSON
+    #[arg(long)]
+    pub json: bool,
+
+    /// Only this skills folder
+    #[arg(long, value_name = "DIR")]
+    pub skills_dir: Option<PathBuf>,
 }
 
-/// Get skills directory
-fn get_skills_dir(explicit_dir: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = explicit_dir {
-        return Ok(dir);
+pub async fn run(app: &App, o: Opts) -> Result<()> {
+    if o.registry {
+        return show_registry(app, &o).await;
+    }
+    let dirs = app.read_dirs(o.skills_dir.as_deref())?;
+    let skill = Skill::find(&o.name, &dirs)?;
+    let skill_md = skill.path.join("SKILL.md");
+
+    if o.path {
+        println!("{}", skill.path.display());
+        return Ok(());
+    }
+    if o.raw && !o.json {
+        print!("{}", std::fs::read_to_string(&skill_md)?);
+        return Ok(());
+    }
+    let record = installed::read_record(&skill.path);
+    let problems: Vec<String> = skill.metadata.validate();
+    if o.json {
+        let mut v = json!({
+            "name": skill.dir_name(),
+            "description": skill.metadata.description,
+            "version": skill.metadata.get_version(),
+            "tool_version": skill.metadata.get_tool_version(),
+            "generated": skill.metadata.get_generated(),
+            "author": skill.metadata.get_author(),
+            "tags": skill.metadata.get_tags(),
+            "path": skill.path.display().to_string(),
+            "size": skill.total_size,
+            "reference_files": skill.reference_files,
+            "origin": record.as_ref().map(|r| &r.origin),
+            "installed_at": record.as_ref().map(|r| &r.installed_at),
+            "problems": problems,
+        });
+        if o.raw {
+            v["content"] = json!(std::fs::read_to_string(&skill_md)?);
+        }
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
     }
 
-    let home = dirs::home_dir().context("Could not determine home directory")?;
-    Ok(home.join(".skillterm").join("skills"))
-}
-
-/// Print skill as JSON
-fn print_json(skill: &Skill, include_content: bool) -> Result<()> {
-    #[derive(serde::Serialize)]
-    struct SkillDetail {
-        name: String,
-        description: String,
-        version: String,
-        tool_version: Option<String>,
-        api_version: Option<String>,
-        generated: Option<String>,
-        tags: Vec<String>,
-        argument_hint: Option<String>,
-        author: Option<String>,
-        path: String,
-        size: u64,
-        size_display: String,
-        reference_files: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        content: Option<String>,
-    }
-
-    let skill_content = if include_content {
-        let skill_file = skill.path.join("SKILL.md");
-        Some(fs::read_to_string(&skill_file)?)
-    } else {
-        None
-    };
-
-    let detail = SkillDetail {
-        name: skill.metadata.name.clone(),
-        description: skill.metadata.description.clone(),
-        version: skill.metadata.get_version().unwrap_or_default(),
-        tool_version: skill.metadata.get_tool_version(),
-        api_version: skill.metadata.get_api_version(),
-        generated: skill.metadata.get_generated(),
-        tags: skill.metadata.get_tags(),
-        argument_hint: skill.metadata.get_argument_hint(),
-        author: skill.metadata.get_author(),
-        path: skill.path.display().to_string(),
-        size: skill.total_size,
-        size_display: skill.size_display(),
-        reference_files: skill.reference_files.clone(),
-        content: skill_content,
-    };
-
-    println!("{}", serde_json::to_string_pretty(&detail)?);
-    Ok(())
-}
-
-/// Print skill details
-fn print_details(skill: &Skill, include_content: bool) -> Result<()> {
+    println!("{}", ui::bold(&skill.dir_name()));
+    println!("{}", skill.metadata.description.trim());
     println!();
-    println!("Name:         {}", skill.metadata.name);
-    println!(
-        "Description:  {}",
-        skill.metadata.description.lines().next().unwrap_or("-")
-    );
-    println!(
-        "Version:      {}",
-        skill.metadata.get_version().unwrap_or_else(|| "-".to_string())
-    );
-
-    if let Some(ref tv) = skill.metadata.get_tool_version() {
-        println!("Tool Version: {}", tv);
+    let mut kv: Vec<(&str, String)> = Vec::new();
+    if let Some(v) = skill.metadata.get_version() {
+        kv.push(("Version", v));
     }
-    if let Some(ref av) = skill.metadata.get_api_version() {
-        println!("API Version:  {}", av);
+    if let Some(v) = skill.metadata.get_tool_version() {
+        kv.push(("Tool version", v));
     }
-    if let Some(ref generated) = skill.metadata.get_generated() {
-        println!("Generated:    {}", generated);
+    if let Some(v) = skill.metadata.get_generated() {
+        kv.push(("Generated", v));
     }
-    if let Some(ref author) = skill.metadata.get_author() {
-        println!("Author:       {}", author);
+    if let Some(v) = skill.metadata.get_author() {
+        kv.push(("Author", v));
     }
-    if let Some(ref hint) = skill.metadata.get_argument_hint() {
-        println!("Usage:        {}", hint);
-    }
-
     let tags = skill.metadata.get_tags();
-    println!(
-        "Tags:         {}",
-        if tags.is_empty() {
-            "-".to_string()
-        } else {
-            tags.join(", ")
+    if !tags.is_empty() {
+        kv.push(("Tags", tags.join(", ")));
+    }
+    if let Some(r) = &record {
+        let o = &r.origin;
+        let mut src = format!("{} {}", o.kind, o.location);
+        if let Some(id) = &o.id {
+            src.push_str(&format!(" ({id})"));
         }
+        kv.push(("Source", src));
+        let mut trust = Vec::new();
+        if o.signed {
+            trust.push("signature verified".to_string());
+        }
+        if o.sha256.is_some() && matches!(o.kind.as_str(), "index" | "pro") {
+            trust.push("sha256 verified".to_string());
+        }
+        if !trust.is_empty() {
+            kv.push(("Integrity", trust.join(", ")));
+        }
+        kv.push(("Installed", r.installed_at.clone()));
+    }
+    let mut files = vec!["SKILL.md".to_string()];
+    files.extend(
+        skill
+            .reference_files
+            .iter()
+            .map(|f| format!("references/{f}")),
     );
-
-    println!();
-    println!("Files:");
-
-    // SKILL.md
-    let skill_file = skill.path.join("SKILL.md");
-    let skill_size = fs::metadata(&skill_file).map(|m| m.len()).unwrap_or(0);
-    println!("  SKILL.md ({})", format_size(skill_size));
-
-    // Reference files
-    if !skill.reference_files.is_empty() {
-        for ref_file in &skill.reference_files {
-            let ref_path = skill.path.join("references").join(ref_file);
-            let ref_size = fs::metadata(&ref_path).map(|m| m.len()).unwrap_or(0);
-            println!("  references/{} ({})", ref_file, format_size(ref_size));
+    kv.push(("Files", files.join(", ")));
+    kv.push(("Size", skill.size_display()));
+    kv.push(("Location", paths::display(&skill.path)));
+    for (k, v) in kv {
+        println!("  {} {v}", ui::label(k, 13));
+    }
+    if !problems.is_empty() {
+        println!();
+        for p in problems {
+            ui::warn(p);
         }
     }
-
-    println!();
-    println!("Total Size:   {}", skill.size_display());
-    println!("Location:     {}", skill.path.display());
-
-    if include_content {
-        println!();
-        println!("{}", "=".repeat(60));
-        println!("SKILL.md Content:");
-        println!("{}", "=".repeat(60));
-        println!();
-
-        let content = fs::read_to_string(&skill_file)?;
-        println!("{}", content);
-    }
-
     Ok(())
 }
 
-/// Format file size for display
-fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+async fn show_registry(app: &App, o: &Opts) -> Result<()> {
+    let mut last_err = None;
+    for reg in app.registries()? {
+        match &reg {
+            Registry::Index(client) => match client.load().await {
+                Ok(loaded) => {
+                    if let Some(e) = loaded.index.get(&o.name) {
+                        if o.json {
+                            let mut v = serde_json::to_value(e)?;
+                            v["registry"] = json!(client.name());
+                            println!("{}", serde_json::to_string_pretty(&v)?);
+                        } else {
+                            println!(
+                                "{} {}",
+                                ui::bold(&e.name),
+                                ui::dim(&format!("({})", client.name()))
+                            );
+                            println!("{}", e.description.trim());
+                            println!();
+                            if !e.version.is_empty() {
+                                println!("  {} {}", ui::label("Version", 13), e.version);
+                            }
+                            if let Some(a) = &e.author {
+                                println!("  {} {a}", ui::label("Author", 13));
+                            }
+                            if let Some(l) = &e.license {
+                                println!("  {} {l}", ui::label("License", 13));
+                            }
+                            if !e.tags.is_empty() {
+                                println!("  {} {}", ui::label("Tags", 13), e.tags.join(", "));
+                            }
+                            println!(
+                                "  {} {}",
+                                ui::label("Files", 13),
+                                e.files
+                                    .iter()
+                                    .map(|f| f.path.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            println!("  {} Free", ui::label("Price", 13));
+                            println!();
+                            println!(
+                                "Install with: {}",
+                                ui::cmd(&format!("skillterm install {}", e.name))
+                            );
+                        }
+                        return Ok(());
+                    }
+                }
+                Err(e) => last_err = Some(e),
+            },
+            Registry::Pro { name, client } => match client.get_skill(&o.name).await {
+                Ok(row) => {
+                    let evals = client.evals(&row.slug).await.ok();
+                    if o.json {
+                        let mut v = serde_json::to_value(&row)?;
+                        v["registry"] = json!(name);
+                        v["price"] = json!(row.price_display());
+                        if let Some(e) = evals {
+                            v["evals"] = e;
+                        }
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                        return Ok(());
+                    }
+                    println!(
+                        "{} {}",
+                        ui::bold(&row.name),
+                        ui::dim(&format!("({name}: {})", row.slug))
+                    );
+                    println!("{}", row.description.trim());
+                    println!();
+                    let rows = [
+                        ("Version", row.version.clone()),
+                        ("Price", row.price_display()),
+                        (
+                            "Verified",
+                            if row.verified {
+                                ui::green("✓ AgentSkillsPro Verified")
+                            } else {
+                                "no".into()
+                            },
+                        ),
+                        ("Quality", format!("{} / 100", row.quality)),
+                        (
+                            "Eval score",
+                            row.eval_score
+                                .map(|s| format!("{s} / 100"))
+                                .unwrap_or_else(|| "n/a".into()),
+                        ),
+                        ("Vertical", format!("{} / {}", row.vertical, row.category)),
+                    ];
+                    for (k, v) in rows {
+                        println!("  {} {v}", ui::label(k, 13));
+                    }
+                    if !row.is_free() {
+                        println!("  {} {}", ui::label("Buy", 13), row.marketplace_url());
+                    }
+                    println!();
+                    println!(
+                        "Install with: {}",
+                        ui::cmd(&format!("skillterm install {name}:{}", row.slug))
+                    );
+                    return Ok(());
+                }
+                Err(skillterm_registry::RegistryError::NotFound(_)) => {}
+                Err(e) => last_err = Some(e),
+            },
+        }
+    }
+    match last_err {
+        Some(e) => Err(anyhow::anyhow!(e).context(format!("looking up '{}'", o.name))),
+        None => anyhow::bail!(
+            "'{}' isn't in any registry. Try `skillterm search {}`",
+            o.name,
+            o.name
+        ),
     }
 }

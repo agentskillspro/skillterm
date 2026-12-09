@@ -1,53 +1,46 @@
-# @claudeskillspro/skillterm
+# @agentskillspro/skillterm
 
-> skillterm is an open-source agentic terminal assistant that generates Claude Agent Skills (SKILL.md) from your docs and man pages — and installs verified skills from the ClaudeSkillPro registry.
+Make your coding agent fluent in any CLI: generate and install Agent Skills (`SKILL.md`).
 
-**skillterm** is an AI terminal assistant and CLI copilot. It uses **Claude Code or Codex as an agent runtime** to generate Agent Skills (`SKILL.md`) from man pages, web docs, and SaaS APIs, and installs verified, benchmarked skills from the [ClaudeSkillPro](https://www.claudeskillspro.com/marketplace) marketplace.
+skillterm writes a skill for any CLI or product from its `--help`, man page or
+docs using the LLM you already have (an API key, or Claude Code, Codex, Gemini
+CLI, Cursor Agent or opencode), and installs ready-made skills from the
+community registry, AgentSkillsPro, GitHub or any git URL, with SHA-256 and
+Ed25519 verification. It also adds Ctrl+G "describe it, get the command" and
+skill-powered Tab completion to zsh, bash, fish and PowerShell.
 
 ## Install
 
-```bash
-# Run without installing
-npx @claudeskillspro/skillterm --help
-
-# Or install globally
-npm install -g @claudeskillspro/skillterm
-
-# Or via cargo
-cargo install skillterm
+```sh
+npm install -g @agentskillspro/skillterm
+# or run once without installing
+npx @agentskillspro/skillterm --help
 ```
 
-This npm package downloads the prebuilt `skillterm` binary for your platform.
+npm installs a prebuilt native binary for your platform (Linux x64/arm64,
+macOS x64/arm64, Windows x64) as an optional dependency; there is no
+postinstall script and no download at runtime. If you install with
+`--omit=optional`, the binary is skipped and `skillterm` will tell you how to
+fix it.
 
-## Usage
+Other ways to install: `brew install agentskillspro/tap/skillterm`,
+`cargo install skillterm`, `pipx install skillterm`, `gem install skillterm`,
+or the install script from the
+[GitHub releases](https://github.com/agentskillspro/skillterm/releases).
 
-```bash
-# Generate a skill from docs/man pages
-skillterm generate kubectl
+## Quick start
 
-# Search and install verified skills from ClaudeSkillPro
-skillterm search stripe
-skillterm show stripe-refunds --registry
-skillterm install stripe-refunds
+```sh
+skillterm doctor            # which LLM and skills folders were found
+skillterm generate jq       # write a skill for jq from its --help and man page
+skillterm search stripe     # find community and AgentSkillsPro skills
+skillterm install gh:anthropics/skills/skills/pdf
+eval "$(skillterm init zsh)"   # Ctrl+G assist and Tab completion
 ```
-
-The registry defaults to `https://api.claudeskillspro.com` and can be overridden with the `SKILLTERM_REGISTRY_URL` environment variable.
-
-## The confidence stack
-
-| Question | Tool | |
-|---|---|---|
-| Does the skill fire? | **[pruf](https://pruf.claudeskillspro.com)** | validation & tracing for `SKILL.md` |
-| Is it safe? Can I self-host? | **[kungfu](https://kungfu.claudeskillspro.com)** | security scanning + private skills server |
-| Which model should run it? | **[serum](https://serum.claudeskillspro.com)** | behavioral LLM testing & AQ scoring |
-| Does it produce good output? | **[ClaudeSkillPro](https://www.claudeskillspro.com/benchmarks)** | curated skill evals & benchmarks |
-
-skillterm is the terminal front-door: it authors skills and installs verified ones from ClaudeSkillPro.
 
 ## Links
 
-- Micro-site: https://skillterm.claudeskillspro.com
-- Repository: https://github.com/claudeskillspro/skillterm
-- Marketplace: https://www.claudeskillspro.com/marketplace
+- Website: https://skillterm.agentskillspro.com
+- Source and issues: https://github.com/agentskillspro/skillterm
 
 MIT licensed.

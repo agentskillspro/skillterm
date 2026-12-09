@@ -9,44 +9,68 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/claudeskillspro/skillterm"
-homepage = "https://skillterm.claudeskillspro.com"
-authors = ["ClaudeSkillPro <contact@claudeskillspro.com>"]
-description = "Agentic terminal assistant that generates and installs verified Claude Agent Skills (SKILL.md)."
+repository = "https://github.com/agentskillspro/skillterm"
+homepage = "https://skillterm.agentskillspro.com"
+documentation = "https://skillterm.agentskillspro.com/docs/"
+authors = ["AgentSkillsPro <contact@agentskillspro.com>"]
+description = "Give your coding agent accurate, ready-to-use skills for any CLI: generate SKILL.md from --help, man pages or docs, and install community skills."
 keywords = ["cli", "claude", "skills", "agent", "terminal"]
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
 # Async runtime
 tokio = { version = "1.44", features = ["full"] }
+async-trait = "0.1"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
+toml = "0.8"
 
 # CLI
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.5"
 
 # Error handling
 thiserror = "2.0"
 anyhow = "1.0"
 
-# HTTP client (registry)
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# HTTP
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+url = "2.5"
+html2text = "0.14"
 
-# Skill bundle extraction (install command)
+# Bundles and integrity
 flate2 = "1.0"
 tar = "0.4"
+zstd = { version = "0.13", default-features = false }
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+ed25519-dalek = "2.1"
 
-# Paths and directories
+# System
 dirs = "6.0"
+which = "7.0"
+tempfile = "3.14"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Internal crates
-skillterm-agent = { path = "crates/skillterm-agent" }
-skillterm-registry = { path = "crates/skillterm-registry" }
+# Test-only
+wiremock = "0.6"
+assert_cmd = "2.0"
+predicates = "3.1"
+
+# Internal crates (version is required for crates.io publishing)
+skillterm-agent = { path = "crates/skillterm-agent", version = "0.1.0" }
+skillterm-registry = { path = "crates/skillterm-registry", version = "0.1.0" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

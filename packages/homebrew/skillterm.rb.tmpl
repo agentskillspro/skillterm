@@ -1,0 +1,55 @@
+# Homebrew formula for skillterm.
+#
+# This is a template. CI renders it with real checksums
+# (release/package.sh formula) and pushes the result to
+# https://github.com/agentskillspro/homebrew-tap as Formula/skillterm.rb.
+# Do not commit rendered values here.
+class Skillterm < Formula
+  desc "Make your coding agent fluent in any CLI with generated Agent Skills"
+  homepage "https://skillterm.agentskillspro.com"
+  version "@VERSION@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/skillterm-@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@SHA256_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/skillterm-@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@SHA256_DARWIN_X64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/skillterm-@VERSION@-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "@SHA256_LINUX_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/skillterm-@VERSION@-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "@SHA256_LINUX_X64@"
+    end
+  end
+
+  def install
+    bin.install "skillterm"
+    generate_completions_from_executable(bin/"skillterm", "completions")
+  end
+
+  def caveats
+    <<~EOS
+      For Ctrl+G assist and skill-powered Tab completion, add one line to your shell config:
+        zsh:  eval "$(skillterm init zsh)"
+        bash: eval "$(skillterm init bash)"
+        fish: skillterm init fish | source
+
+      Then check your setup with:
+        skillterm doctor
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/skillterm --version")
+  end
+end

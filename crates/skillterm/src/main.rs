@@ -1,254 +1,321 @@
-//! skillterm - agentic terminal assistant for Claude Agent Skills
+//! skillterm: make your coding agent fluent in any CLI.
 //!
-//! Generate Claude Agent Skills (SKILL.md) from docs and man pages using
-//! Claude Code/Codex, and install verified skills from the ClaudeSkillPro registry.
+//! Generate Agent Skills (SKILL.md) from `--help`, man pages or docs with the
+//! LLM you already have, install skills from the community registry, GitHub or
+//! AgentSkillsPro, and turn plain English into shell commands with Ctrl+G.
 
+mod app;
+mod auth;
 mod commands;
+mod config;
+mod docs;
+mod installed;
+mod llm;
+mod paths;
+mod prompts;
 mod skill;
+mod ui;
 
-use anyhow::Result;
-use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+/// Exit codes.
+pub mod exit {
+    /// Success.
+    pub const OK: u8 = 0;
+    /// General failure.
+    pub const ERROR: u8 = 1;
+    /// Bad usage.
+    pub const USAGE: u8 = 2;
+    /// Network or service unavailable.
+    pub const NETWORK: u8 = 3;
+    /// Login, API key or payment needed.
+    pub const AUTH: u8 = 4;
+}
+
+/// A usage error from our own validation (exit code 2).
+#[derive(Debug)]
+pub struct UsageError(pub String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
 
 #[derive(Parser)]
-#[command(name = "skillterm")]
-#[command(version, about = "Agentic terminal assistant that generates and installs Claude Agent Skills")]
-#[command(propagate_version = true)]
+#[command(
+    name = "skillterm",
+    version,
+    about = "Make your coding agent fluent in any CLI",
+    long_about = "Make your coding agent fluent in any CLI.\n\n\
+        Generate Agent Skills (SKILL.md) from --help, man pages or docs with the LLM you already have,\n\
+        install skills from the community registry, GitHub or AgentSkillsPro, and turn plain English\n\
+        into shell commands with Ctrl+G. Run `skillterm` with no arguments for a personalised quickstart.",
+    after_help = "Docs: https://skillterm.agentskillspro.com/docs/",
+    propagate_version = true
+)]
 struct Cli {
-    /// Enable verbose output
-    #[arg(short, long, global = true)]
-    verbose: bool,
+    #[command(flatten)]
+    global: Global,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Command>,
+}
+
+#[derive(Args)]
+struct Global {
+    /// Config file [default: ~/.skillterm/config.toml]
+    #[arg(
+        short = 'c',
+        long,
+        global = true,
+        env = "SKILLTERM_CONFIG",
+        value_name = "PATH"
+    )]
+    config: Option<PathBuf>,
+
+    /// LLM provider: anthropic, openai, gemini, openrouter, groq, ollama, claude-code, codex, gemini-cli, cursor-agent, opencode, custom
+    #[arg(long, global = true, value_name = "NAME")]
+    provider: Option<String>,
+
+    /// More logging (-v info, -vv debug)
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    verbose: u8,
+
+    /// Only print results and errors
+    #[arg(short, long, global = true)]
+    quiet: bool,
+
+    /// Disable colored output (also honours NO_COLOR)
+    #[arg(long, global = true)]
+    no_color: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq, Default)]
+pub enum Format {
+    #[default]
+    Table,
+    Json,
+    Plain,
 }
 
 #[derive(Subcommand)]
-enum Commands {
-    /// Generate a skill for a CLI tool
-    Generate {
-        /// Name of the tool to generate skill for (e.g., curl, jq, kubectl)
-        tool: String,
+enum Command {
+    /// Write a skill for a CLI or product from its --help, man page or docs
+    #[command(visible_alias = "gen")]
+    Generate(commands::generate::Opts),
 
-        /// Output directory (default: ~/.skillterm/skills)
-        #[arg(short, long)]
-        output: Option<std::path::PathBuf>,
+    /// Turn plain English into a shell command (bound to Ctrl+G by `init`)
+    Assist(commands::assist::Opts),
 
-        /// Model to use (opus, sonnet)
-        #[arg(short, long, default_value = "opus")]
-        model: String,
+    /// Find skills in your skills folders and registries
+    Search(commands::search::Opts),
 
-        /// Skills directory to load bootstrap skills from
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-
-        /// Only detect tool type (CLI/SaaS) without generating skill
-        #[arg(long)]
-        detect_only: bool,
-    },
-
-    /// Convert natural language to CLI command (used by shell integration)
-    Assist {
-        /// Natural language description or partial command
-        input: String,
-
-        /// Model to use (opus, sonnet, haiku)
-        #[arg(short, long, default_value = "haiku")]
-        model: String,
-
-        /// Skills directory
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
-
-    /// Output shell integration script
-    Init {
-        /// Shell type (zsh, bash, fish)
-        shell: String,
-    },
+    /// Install a skill from a registry, GitHub, a git URL or a local path
+    #[command(visible_alias = "add")]
+    Install(commands::install::Opts),
 
     /// List installed skills
-    List {
-        /// Filter by tag
-        #[arg(long)]
-        tag: Option<String>,
+    #[command(visible_alias = "ls")]
+    List(commands::list::Opts),
 
-        /// Output as JSON
-        #[arg(long)]
-        json: bool,
+    /// Show a skill's details (installed, or from a registry with --registry)
+    Show(commands::show::Opts),
 
-        /// Skills directory (default: ~/.skillterm/skills)
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
+    /// Update installed skills from where they came from
+    #[command(visible_alias = "upgrade")]
+    Update(commands::update::Opts),
 
-    /// Search the ClaudeSkillPro registry for skills
-    Search {
-        /// Search query (skill name, tool, or keywords)
-        query: String,
+    /// Delete an installed skill
+    #[command(visible_alias = "rm")]
+    Remove(commands::remove::Opts),
 
-        /// Filter by vertical (e.g. payments, devops)
-        #[arg(long)]
-        vertical: Option<String>,
+    /// Upgrade legacy SKILL.md frontmatter to the Agent Skills spec
+    Migrate(commands::migrate::Opts),
 
-        /// Output as JSON
-        #[arg(long)]
-        json: bool,
-    },
+    /// Build index.json for a folder of skills (a private team registry)
+    Index(commands::index::Opts),
 
-    /// Install a skill from the ClaudeSkillPro registry
-    Install {
-        /// Slug of the skill to install (see `skillterm search`)
-        slug: String,
+    /// Publish a skill to AgentSkillsPro (optional account)
+    Publish(commands::publish::Opts),
 
-        /// Skills directory (default: ~/.skillterm/skills)
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
+    /// Print shell integration: Ctrl+G assist and skill-powered Tab completion
+    Init(commands::init::Opts),
 
-    /// Show details of a skill (local, or from the registry with --registry)
-    Show {
-        /// Name of the local skill, or registry slug with --registry
-        name: String,
+    /// Check your setup: LLM, skills folders, registries, shell
+    Doctor(commands::doctor::Opts),
 
-        /// Look the skill up in the ClaudeSkillPro registry instead of locally
-        #[arg(long)]
-        registry: bool,
+    /// Log in to AgentSkillsPro (optional: paid skills and publishing)
+    #[command(subcommand)]
+    Auth(commands::auth::Cmd),
 
-        /// Also print SKILL.md content (local skills only)
-        #[arg(long)]
-        content: bool,
+    /// View or change settings
+    #[command(subcommand)]
+    Config(commands::config_cmd::Cmd),
 
-        /// Output as JSON
-        #[arg(long)]
-        json: bool,
+    /// Suggest completions for a command line from installed skills
+    Complete(commands::complete::Opts),
 
-        /// Skills directory (default: ~/.skillterm/skills)
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
+    /// Print shell completions for skillterm itself
+    Completions(commands::completions::Opts),
 
-    /// Remove an installed skill
-    Remove {
-        /// Name of the skill to remove
-        name: String,
-
-        /// Skip confirmation
-        #[arg(long)]
-        force: bool,
-
-        /// Show what would be removed without removing
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Skills directory (default: ~/.skillterm/skills)
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
-
-    /// Migrate skills to Agent Skills spec format
-    ///
-    /// Converts legacy skillterm-specific fields (version, author, tags, etc.)
-    /// to the standard 'metadata' object per https://agentskills.io/specification
-    Migrate {
-        /// Name of specific skill to migrate (default: migrate all)
-        skill: Option<String>,
-
-        /// Preview changes without writing
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Skills directory (default: ~/.skillterm/skills)
-        #[arg(long)]
-        skills_dir: Option<std::path::PathBuf>,
-    },
+    /// Print the CLI structure as JSON (used to build the docs)
+    #[command(name = "__cli-json", hide = true)]
+    CliJson,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> ExitCode {
+    reset_sigpipe();
     let cli = Cli::parse();
+    ui::init(cli.global.no_color, cli.global.quiet);
+    init_logging(cli.global.verbose, &cli.command);
 
-    // Initialize logging (suppress for assist command unless verbose)
-    let is_assist = matches!(cli.command, Commands::Assist { .. });
-    let filter = if cli.verbose {
-        EnvFilter::new("debug")
-    } else if is_assist {
-        EnvFilter::new("error") // Quiet for shell integration
-    } else {
-        EnvFilter::new("info")
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("{} {e}", ui::red("error:"));
+            return ExitCode::from(exit::ERROR);
+        }
     };
+    let quiet_errors = matches!(cli.command, Some(Command::Complete(_)));
+    match runtime.block_on(run(cli)) {
+        Ok(()) => ExitCode::from(exit::OK),
+        Err(e) => {
+            if !quiet_errors {
+                eprintln!("{} {}", ui::red("error:"), format_error(&e));
+            }
+            ExitCode::from(exit_code(&e))
+        }
+    }
+}
 
+/// Exit quietly when stdout is closed early (`skillterm list | head`) instead of
+/// panicking on a broken pipe.
+fn reset_sigpipe() {
+    #[cfg(unix)]
+    // SAFETY: restoring the default SIGPIPE disposition at startup, before any
+    // threads exist, is the standard fix for Rust CLIs used in pipelines.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+fn init_logging(verbose: u8, command: &Option<Command>) {
+    use tracing_subscriber::EnvFilter;
+    let default = match verbose {
+        0 => "warn",
+        1 => "info",
+        _ => "debug",
+    };
+    // Shell integration must stay silent unless asked.
+    let default =
+        if matches!(command, Some(Command::Assist(_) | Command::Complete(_))) && verbose == 0 {
+            "error"
+        } else {
+            default
+        };
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
+        .with_writer(std::io::stderr)
+        .without_time()
         .init();
+}
 
+async fn run(cli: Cli) -> anyhow::Result<()> {
+    let mut app = app::App::new(cli.global.config, cli.global.provider)?;
     match cli.command {
-        Commands::Generate {
-            tool,
-            output,
-            model,
-            skills_dir,
-            detect_only,
-        } => {
-            commands::generate::run(tool, output, model, skills_dir, detect_only).await?;
-        }
-        Commands::Assist {
-            input,
-            model,
-            skills_dir,
-        } => {
-            commands::assist::run(input, model, skills_dir).await?;
-        }
-        Commands::Init { shell } => {
-            commands::init::run(shell)?;
-        }
-        Commands::List {
-            tag,
-            json,
-            skills_dir,
-        } => {
-            commands::list::run(tag, json, skills_dir)?;
-        }
-        Commands::Search {
-            query,
-            vertical,
-            json,
-        } => {
-            commands::registry::search(query, vertical, json).await?;
-        }
-        Commands::Install { slug, skills_dir } => {
-            commands::registry::install(slug, skills_dir).await?;
-        }
-        Commands::Show {
-            name,
-            registry,
-            content,
-            json,
-            skills_dir,
-        } => {
-            if registry {
-                commands::registry::show(name, json).await?;
-            } else {
-                commands::show::run(name, content, json, skills_dir)?;
-            }
-        }
-        Commands::Remove {
-            name,
-            force,
-            dry_run,
-            skills_dir,
-        } => {
-            commands::remove::run(name, force, dry_run, skills_dir)?;
-        }
-        Commands::Migrate {
-            skill,
-            dry_run,
-            skills_dir,
-        } => {
-            commands::migrate::run(skill, dry_run, skills_dir)?;
+        None => commands::quickstart::run(&app).await,
+        Some(Command::Generate(o)) => commands::generate::run(&mut app, o).await,
+        Some(Command::Assist(o)) => commands::assist::run(&app, o).await,
+        Some(Command::Search(o)) => commands::search::run(&app, o).await,
+        Some(Command::Install(o)) => commands::install::run(&mut app, o).await,
+        Some(Command::List(o)) => commands::list::run(&app, o).await,
+        Some(Command::Show(o)) => commands::show::run(&app, o).await,
+        Some(Command::Update(o)) => commands::update::run(&mut app, o).await,
+        Some(Command::Remove(o)) => commands::remove::run(&app, o),
+        Some(Command::Migrate(o)) => commands::migrate::run(&app, o),
+        Some(Command::Index(o)) => commands::index::run(o),
+        Some(Command::Publish(o)) => commands::publish::run(&app, o).await,
+        Some(Command::Init(o)) => commands::init::run(o),
+        Some(Command::Doctor(o)) => commands::doctor::run(&app, o).await,
+        Some(Command::Auth(c)) => commands::auth::run(&app, c).await,
+        Some(Command::Config(c)) => commands::config_cmd::run(&mut app, c),
+        Some(Command::Complete(o)) => commands::complete::run(&app, o),
+        Some(Command::Completions(o)) => commands::completions::run::<Cli>(o),
+        Some(Command::CliJson) => commands::completions::cli_json::<Cli>(),
+    }
+}
+
+/// Render an error chain as "outer: inner" without repeating identical text.
+fn format_error(e: &anyhow::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for cause in e.chain() {
+        let s = cause.to_string();
+        if !parts.iter().any(|p| p.contains(&s)) {
+            parts.push(s);
         }
     }
+    parts.join(": ")
+}
 
-    Ok(())
+fn exit_code(e: &anyhow::Error) -> u8 {
+    for cause in e.chain() {
+        if cause.downcast_ref::<UsageError>().is_some() {
+            return exit::USAGE;
+        }
+        if let Some(a) = cause.downcast_ref::<skillterm_agent::AgentError>() {
+            if a.is_network() {
+                return exit::NETWORK;
+            }
+            if a.is_auth() || matches!(a, skillterm_agent::AgentError::NotConfigured(_)) {
+                return exit::AUTH;
+            }
+        }
+        if let Some(r) = cause.downcast_ref::<skillterm_registry::RegistryError>() {
+            if matches!(
+                r,
+                skillterm_registry::RegistryError::InvalidSource(_)
+                    | skillterm_registry::RegistryError::InvalidName(_)
+            ) {
+                return exit::USAGE;
+            }
+            if r.is_network() {
+                return exit::NETWORK;
+            }
+            if r.is_auth() {
+                return exit::AUTH;
+            }
+        }
+    }
+    exit::ERROR
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn exit_codes() {
+        let e = anyhow::Error::new(skillterm_registry::RegistryError::PaymentRequired {
+            slug: "x".into(),
+            url: "u".into(),
+        });
+        assert_eq!(exit_code(&e), exit::AUTH);
+        let e = anyhow::Error::new(UsageError("bad".into())).context("while doing");
+        assert_eq!(exit_code(&e), exit::USAGE);
+        assert_eq!(exit_code(&anyhow::anyhow!("x")), exit::ERROR);
+    }
 }

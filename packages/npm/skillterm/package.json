@@ -1,23 +1,26 @@
 {
-  "name": "@claudeskillspro/skillterm",
+  "name": "@agentskillspro/skillterm",
   "version": "0.1.0",
-  "description": "Agentic terminal assistant that generates Claude Agent Skills (SKILL.md) and installs verified skills from the ClaudeSkillPro registry.",
+  "description": "Make your coding agent fluent in any CLI: generate and install Agent Skills (SKILL.md).",
   "keywords": [
     "cli",
     "claude",
+    "claude-code",
+    "codex",
     "skills",
-    "agent",
-    "terminal",
+    "agent-skills",
     "skill-md",
-    "claude-code"
+    "agent",
+    "terminal"
   ],
-  "homepage": "https://skillterm.claudeskillspro.com",
+  "homepage": "https://skillterm.agentskillspro.com",
+  "bugs": "https://github.com/agentskillspro/skillterm/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/claudeskillspro/skillterm.git"
+    "url": "git+https://github.com/agentskillspro/skillterm.git"
   },
   "license": "MIT",
-  "author": "ClaudeSkillPro <contact@claudeskillspro.com>",
+  "author": "AgentSkillsPro <contact@agentskillspro.com>",
   "bin": {
     "skillterm": "dist/index.js"
   },
@@ -25,22 +28,28 @@
   "types": "dist/index.d.ts",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc",
-    "prepublishOnly": "npm run build"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/shim.test.js",
+    "prepack": "npm run build"
   },
   "optionalDependencies": {
-    "@claudeskillspro/skillterm-linux-x64": "0.1.0",
-    "@claudeskillspro/skillterm-linux-arm64": "0.1.0",
-    "@claudeskillspro/skillterm-darwin-x64": "0.1.0",
-    "@claudeskillspro/skillterm-darwin-arm64": "0.1.0",
-    "@claudeskillspro/skillterm-win32-x64": "0.1.0"
+    "@agentskillspro/skillterm-linux-x64": "0.1.0",
+    "@agentskillspro/skillterm-linux-arm64": "0.1.0",
+    "@agentskillspro/skillterm-darwin-x64": "0.1.0",
+    "@agentskillspro/skillterm-darwin-arm64": "0.1.0",
+    "@agentskillspro/skillterm-win32-x64": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "typescript": "^5.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "engines": {
     "node": ">=16"

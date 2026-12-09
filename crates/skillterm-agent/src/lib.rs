@@ -1,12 +1,25 @@
-//! skillterm-agent: Headless agent runtime for skill generation
+//! LLM backends for skillterm.
 //!
-//! This crate provides an abstraction over headless AI agents (Claude Code, Codex)
-//! for generating CLI skills from man pages, web documentation, and SaaS APIs.
+//! skillterm talks to language models in two ways, behind one [`Backend`] trait:
+//!
+//! - **Direct APIs** with your own key: Anthropic (`ANTHROPIC_API_KEY`) and any
+//!   OpenAI-compatible endpoint (OpenAI, OpenRouter, Gemini, Groq, Ollama).
+//! - **Agent harnesses** you already have installed and logged in to, run
+//!   headless: Claude Code, Codex, Gemini CLI, opencode and Cursor Agent, plus a
+//!   custom command.
+//!
+//! [`detect`] picks a sensible backend automatically, so most users never
+//! configure anything.
 
+mod api;
+mod backend;
+mod detect;
 mod error;
-mod output;
-mod runtime;
+mod harness;
 
+pub use backend::{Backend, BackendKind, Completion, CompletionRequest, Purpose, Usage};
+pub use detect::{
+    BackendOverrides, BinaryLookup, CustomCommand, Detected, EnvLookup, ProviderId, build, detect,
+    detect_all,
+};
 pub use error::AgentError;
-pub use output::AgentOutput;
-pub use runtime::{AgentRuntime, AgentTask, ClaudeCodeRuntime};
