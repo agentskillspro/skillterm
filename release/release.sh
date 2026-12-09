@@ -13,7 +13,9 @@
 #   1. checks every package manifest carries the workspace version
 #   2. runs fmt, clippy and tests (skip with --skip-tests)
 #   3. builds the release binary for this machine's release target
-#   4. creates dist/skillterm-<version>-<target>.tar.gz (.zip) + .sha256
+#   4. creates dist/skillterm-<version>-<target>.tar.gz (.zip) + .sha256,
+#      twice, and checks both archives are byte-identical (archive
+#      timestamps come from SOURCE_DATE_EPOCH, default HEAD's commit time)
 #   5. renders the Homebrew formula into dist/ (zero checksums for targets
 #      not built here) and the npm platform package for this machine
 #   6. cargo publish --dry-run -p skillterm-agent, and cargo package for the
@@ -141,8 +143,17 @@ bin="$target_dir/$target/release/skillterm"
 "$bin" --version
 
 step "Packaging into dist/"
+# Same timestamp source as CI (the commit time), so archives are reproducible.
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+export SOURCE_DATE_EPOCH
 rm -rf "$DIST"
 "$PKG" archive "$version" "$target" "$bin" "$DIST"
+repro="$(mktemp -d)"
+"$PKG" archive "$version" "$target" "$bin" "$repro" >/dev/null
+cmp -s "$DIST"/*.sha256 "$repro"/*.sha256 ||
+    die "packaging the same binary twice gave different archives (see release/package.sh archive)"
+rm -rf "$repro"
+echo "archive is reproducible: $(cat "$DIST"/*.sha256)"
 ALLOW_MISSING=1 "$PKG" formula "$version" "$DIST" "$DIST/homebrew/skillterm.rb"
 if command -v ruby >/dev/null 2>&1; then
     ruby -c "$DIST/homebrew/skillterm.rb" >/dev/null
@@ -173,8 +184,10 @@ branch="$(git rev-parse --abbrev-ref HEAD)"
 git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "tag v$version already exists"
 
 echo "This will create tag v$version at $(git rev-parse --short HEAD) and push it to origin."
-echo "The release workflow will then publish to GitHub Releases, crates.io, npm,"
-echo "PyPI, RubyGems and Homebrew. Published versions cannot be replaced."
+echo "The release workflow will then build and validate every channel, upload the"
+echo "archives to a draft GitHub release, and only after everything passed publish"
+echo "the release and push to crates.io, npm, PyPI, RubyGems and Homebrew."
+echo "Published versions and release assets are never replaced: a fix needs a new version."
 read -r -p "Type the version ($version) to continue: " answer
 [ "$answer" = "$version" ] || die "aborted"
 
