@@ -119,7 +119,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck scripts/install.sh release/*.sh
+        run: shellcheck scripts/*.sh release/*.sh
+      - name: README images exist
+        run: scripts/check-readme-images.sh
       - name: POSIX sh syntax (dash)
         run: dash -n scripts/install.sh
 

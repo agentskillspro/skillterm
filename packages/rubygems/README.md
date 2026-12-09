@@ -2,6 +2,8 @@
 
 Make your coding agent fluent in any CLI: generate and install Agent Skills (`SKILL.md`).
 
+![skillterm writes a jq skill from jq's own --help and man page, then Ctrl+G turns plain English into a kubectl command](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/hero.gif)
+
 Your coding agent guesses CLI flags. skillterm gives it a skill written from the tool's real `--help`, man page or docs, so the next command it runs is the right one.
 
 - **Teach your agent any CLI in one command:** `skillterm generate kubectl` (or your team's internal tool).

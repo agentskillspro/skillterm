@@ -8,7 +8,7 @@ Your agent guesses flags. skillterm reads the tool's real `--help`, man page or 
 [![CI](https://github.com/agentskillspro/skillterm/actions/workflows/ci.yml/badge.svg)](https://github.com/agentskillspro/skillterm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/agentskillspro/skillterm/blob/main/LICENSE)
 
-![skillterm generating a skill for jq](https://skillterm.agentskillspro.com/media/hero.gif)
+![skillterm writes a jq skill from jq's own --help and man page, then Ctrl+G turns plain English into a kubectl command](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/hero.gif)
 
 - **Free, local, no account.** It uses whatever LLM you already have and works out of the box.
 - **Grounded in real docs.** Skills are written from the tool installed on your machine, not from memory.
@@ -31,7 +31,9 @@ skillterm finds an LLM automatically, in this order:
 | Claude Code, Codex CLI, Gemini CLI, Cursor Agent or opencode installed | runs it headless with its tools switched off |
 | Ollama (`OLLAMA_HOST`) or any command that reads stdin | local models, your own wrapper |
 
-Run `skillterm` with no arguments for a quickstart tailored to your machine, or `skillterm doctor` to see exactly what it found.
+Run `skillterm` with no arguments for a quickstart tailored to your machine, or `skillterm doctor` to see exactly what it found:
+
+![skillterm doctor showing the detected LLM, skills folder, registries and shell integration](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/doctor.png)
 
 ## Recipes
 
@@ -60,6 +62,8 @@ eval "$(skillterm init zsh)"     # or bash / fish / powershell
 
 Type `find files larger than 100MB modified in the last week`, press **Ctrl+G**, and the line becomes `find ~ -type f -size +100M -mtime -7`. Answers use your installed skills, and in zsh, bash and fish Tab completes subcommands and flags for tools that have a skill but no completion of their own.
 
+![Ctrl+G turning plain-English requests into kubectl, ffmpeg and gh commands](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/assist.gif)
+
 **Install a ready-made skill**
 
 ```bash
@@ -70,6 +74,8 @@ skillterm install ./my-skill                           # a folder, .tar.gz or SK
 ```
 
 Registry installs are checked against their SHA-256 before anything reaches your skills folder, and AgentSkillsPro bundles are also Ed25519-signature verified. GitHub, git and local sources have nothing to check against, so review them before installing.
+
+![Installing kubectl and gh skills from the community registry, then listing them](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/install.gif)
 
 **Give your team a private skill registry**
 
