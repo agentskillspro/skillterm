@@ -33,5 +33,3 @@ which = { workspace = true }
 
 [dev-dependencies]
 wiremock = { workspace = true }
-ed25519-dalek = { workspace = true, features = ["rand_core"] }
-rand = "0.8"

@@ -85,7 +85,8 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     fn keypair() -> (SigningKey, KeyDocument) {
-        let sk = SigningKey::generate(&mut rand::rngs::OsRng);
+        // A fixed test key: the property under test is verification, not key generation.
+        let sk = SigningKey::from_bytes(&[42u8; 32]);
         let doc = KeyDocument {
             keys: vec![PublicKey {
                 key_id: "k1".into(),
