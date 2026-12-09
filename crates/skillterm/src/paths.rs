@@ -160,7 +160,7 @@ pub fn display(p: &Path) -> String {
     if let Ok(home) = config::user_home()
         && let Ok(rest) = p.strip_prefix(&home)
     {
-        return format!("~/{}", rest.display());
+        return format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display());
     }
     p.display().to_string()
 }

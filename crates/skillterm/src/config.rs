@@ -126,6 +126,11 @@ pub fn home_dir() -> Result<PathBuf> {
 
 /// The user's home directory.
 pub fn user_home() -> Result<PathBuf> {
+    // Honour an explicit HOME everywhere (Windows' profile lookup ignores it),
+    // so Git Bash users, sandboxes and tests get the home they asked for.
+    if let Some(h) = env("HOME") {
+        return Ok(PathBuf::from(h));
+    }
     dirs::home_dir().context("could not determine your home directory; set HOME or SKILLTERM_HOME")
 }
 
