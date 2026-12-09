@@ -60,6 +60,11 @@ pub fn run(app: &mut App, cmd: Cmd) -> Result<()> {
             app.cfg.save(&app.cfg_path)?;
             if value.trim().is_empty() {
                 println!("{} Unset {key}", ui::green("✓"));
+            } else if key.ends_with("api_key") {
+                println!(
+                    "{} {key} = ******** (prefer the provider's environment variable)",
+                    ui::green("✓")
+                );
             } else {
                 println!("{} {key} = {value}", ui::green("✓"));
             }

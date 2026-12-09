@@ -44,6 +44,12 @@ pub struct Config {
     /// Shell assist settings.
     #[serde(default, skip_serializing_if = "AssistConfig::is_empty")]
     pub assist: AssistConfig,
+
+    /// Refuse AgentSkillsPro bundles without a valid signature, even from a
+    /// server that publishes no signing keys. Default: required only when the
+    /// server signs (or the skill was installed signed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_signatures: Option<bool>,
 }
 
 /// Model overrides.
@@ -89,6 +95,10 @@ pub struct RegistryConfig {
     pub kind: RegistryKind,
     /// Index URL/path, or API base URL.
     pub url: String,
+    /// For `index` registries behind authentication (e.g. a private repo's
+    /// raw URL): the environment variable holding a bearer token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_env: Option<String>,
 }
 
 /// Registry kinds.
@@ -176,11 +186,8 @@ impl Config {
             std::fs::create_dir_all(dir)?;
         }
         let body = toml::to_string_pretty(self)?;
-        std::fs::write(
-            path,
-            format!("# skillterm configuration. See `skillterm config show`.\n{body}"),
-        )
-        .with_context(|| format!("writing {}", path.display()))
+        let text = format!("# skillterm configuration. See `skillterm config show`.\n{body}");
+        write_private(path, text.as_bytes()).with_context(|| format!("writing {}", path.display()))
     }
 
     /// Registries in effect, with env overrides applied.
@@ -191,11 +198,13 @@ impl Config {
                     name: "community".into(),
                     kind: RegistryKind::Index,
                     url: COMMUNITY_INDEX_URL.into(),
+                    token_env: None,
                 },
                 RegistryConfig {
                     name: "pro".into(),
                     kind: RegistryKind::Pro,
                     url: PRO_URL.into(),
+                    token_env: None,
                 },
             ]
         });
@@ -227,6 +236,14 @@ impl Config {
             .unwrap_or_else(|| PRO_URL.into())
     }
 
+    /// Whether every AgentSkillsPro install must be signed
+    /// (`require_signatures` or `SKILLTERM_REQUIRE_SIGNATURES=1`).
+    pub fn require_signatures(&self) -> bool {
+        env("SKILLTERM_REQUIRE_SIGNATURES")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            || self.require_signatures.unwrap_or(false)
+    }
+
     /// Get a dotted key for `config get`.
     pub fn get_key(&self, key: &str) -> Result<Option<String>> {
         Ok(match key {
@@ -235,6 +252,7 @@ impl Config {
             "models.generate" => self.models.generate.clone(),
             "models.assist" => self.models.assist.clone(),
             "assist.timeout_secs" => self.assist.timeout_secs.map(|v| v.to_string()),
+            "require_signatures" => self.require_signatures.map(|v| v.to_string()),
             other => {
                 if let Some(rest) = other.strip_prefix("providers.")
                     && let Some((p, field)) = rest.split_once('.')
@@ -265,6 +283,14 @@ impl Config {
                         .map_err(anyhow::Error::msg)?;
                 }
                 self.provider = v;
+            }
+            "require_signatures" => {
+                self.require_signatures = v
+                    .map(|s| {
+                        s.parse::<bool>()
+                            .context("require_signatures must be true or false")
+                    })
+                    .transpose()?
             }
             "models.generate" => self.models.generate = v,
             "models.assist" => self.models.assist = v,
@@ -303,8 +329,24 @@ impl Config {
     }
 }
 
+/// Write `bytes` atomically with owner-only permissions (the file can hold
+/// API keys), tightening an existing file's permissions too.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut tmp, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// Keys accepted by `config get/set`.
-pub const KEYS_HELP: &str = "Keys: skills_dir, provider, models.generate, models.assist, assist.timeout_secs, providers.<id>.base_url, providers.<id>.api_key, providers.<id>.command";
+pub const KEYS_HELP: &str = "Keys: skills_dir, provider, require_signatures, models.generate, models.assist, assist.timeout_secs, providers.<id>.base_url, providers.<id>.api_key, providers.<id>.command";
 
 /// A commented starter config for `config init`.
 pub const TEMPLATE: &str = r#"# skillterm configuration
@@ -343,6 +385,13 @@ pub const TEMPLATE: &str = r#"# skillterm configuration
 # name = "team"
 # kind = "index"
 # url = "~/work/team-skills/index.json"
+#
+# A private repo's raw URL, authenticated with a token from the environment:
+# [[registries]]
+# name = "team"
+# kind = "index"
+# url = "https://raw.githubusercontent.com/acme/agent-skills/main/index.json"
+# token_env = "TEAM_SKILLS_TOKEN"
 #
 # [[registries]]
 # name = "pro"

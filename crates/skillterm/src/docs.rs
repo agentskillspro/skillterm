@@ -114,7 +114,15 @@ pub async fn gather(
     cache_dir: Option<&Path>,
     no_cache: bool,
 ) -> Result<Gathered> {
-    let cache_file = cache_dir.map(|d| d.join(format!("{}.json", cache_key(tool, sources))));
+    // Resolve the binary first: the cache is keyed on its identity, so
+    // upgrading a tool (or a different one earlier on PATH) re-reads its docs.
+    let binary = which::which(tool).ok();
+    let cache_file = cache_dir.map(|d| {
+        d.join(format!(
+            "{}.json",
+            cache_key(tool, sources, binary.as_deref())
+        ))
+    });
     if !no_cache
         && let Some(f) = &cache_file
         && let Some(hit) = read_cache(f)
@@ -123,7 +131,6 @@ pub async fn gather(
         return Ok(hit);
     }
 
-    let binary = which::which(tool).ok();
     let sandbox = tempfile::tempdir()?;
     let cwd = sandbox.path();
     let mut g = Gathered {
@@ -196,9 +203,23 @@ pub async fn gather(
     Ok(g)
 }
 
-fn cache_key(tool: &str, sources: &Sources) -> String {
+fn cache_key(tool: &str, sources: &Sources, binary: Option<&Path>) -> String {
+    let mut key = serde_json::to_vec(sources).unwrap_or_default();
+    if let Some(bin) = binary {
+        let resolved = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+        key.extend(resolved.to_string_lossy().as_bytes());
+        if let Ok(m) = std::fs::metadata(&resolved) {
+            key.extend(m.len().to_le_bytes());
+            if let Ok(t) = m.modified().and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_err(std::io::Error::other)
+            }) {
+                key.extend(t.as_nanos().to_le_bytes());
+            }
+        }
+    }
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in serde_json::to_vec(sources).unwrap_or_default() {
+    for b in key {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -255,17 +276,52 @@ async fn run(
     }
     // Run somewhere harmless, never in the user's project.
     cmd.current_dir(cwd);
-    let out = tokio::time::timeout(RUN_TIMEOUT, cmd.output())
+    let (stdout, stderr) = tokio::time::timeout(RUN_TIMEOUT, run_bounded(cmd))
         .await
         .ok()?
         .ok()?;
     // Many tools print help to stderr or exit non-zero on --help; accept both.
-    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut text = String::from_utf8_lossy(&stdout).to_string();
     if text.trim().len() < 40 {
-        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        text.push_str(&String::from_utf8_lossy(&stderr));
     }
     let text = clean(&text);
     (text.trim().len() >= min_len).then(|| cut(&text, MAX_COMMAND_OUTPUT))
+}
+
+/// Run `cmd` reading at most [`MAX_COMMAND_OUTPUT`] bytes from each stream;
+/// the process is killed once both readers stop, so a helper that prints
+/// forever can't exhaust memory.
+async fn run_bounded(mut cmd: Command) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let (mut out_done, mut err_done) = (false, false);
+    let (mut b1, mut b2) = ([0u8; 8192], [0u8; 8192]);
+    // Stop as soon as either stream is full (or both end), then kill the
+    // child: a tool that prints forever must not hold us until the timeout.
+    while !out_done || !err_done {
+        tokio::select! {
+            r = stdout.read(&mut b1), if !out_done => {
+                let n = r?;
+                out.extend_from_slice(&b1[..n.min(MAX_COMMAND_OUTPUT + 1 - out.len())]);
+                if n == 0 || out.len() > MAX_COMMAND_OUTPUT { out_done = true; }
+            }
+            r = stderr.read(&mut b2), if !err_done => {
+                let n = r?;
+                err.extend_from_slice(&b2[..n.min(MAX_COMMAND_OUTPUT + 1 - err.len())]);
+                if n == 0 || err.len() > MAX_COMMAND_OUTPUT { err_done = true; }
+            }
+        }
+        if out.len() > MAX_COMMAND_OUTPUT || err.len() > MAX_COMMAND_OUTPUT {
+            break;
+        }
+    }
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    Ok((out, err))
 }
 
 async fn version(cwd: &Path, bin: &Path) -> Option<String> {
@@ -379,8 +435,18 @@ pub async fn fetch_url(url: &str) -> Result<String> {
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.contains("html"));
-    let bytes = resp.bytes().await?;
-    let bytes = &bytes[..bytes.len().min(4 * 1024 * 1024)];
+    // Stream with a cap instead of buffering an arbitrarily large body.
+    const MAX_PAGE: usize = 4 * 1024 * 1024;
+    let mut resp = resp;
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = MAX_PAGE - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if body.len() >= MAX_PAGE {
+            break;
+        }
+    }
+    let bytes = &body[..];
     let text = if is_html || looks_like_html(bytes) {
         html2text::from_read(bytes, 100)
             .unwrap_or_else(|_| String::from_utf8_lossy(bytes).to_string())
@@ -473,6 +539,39 @@ mod tests {
     fn cleans_overstrike_and_ansi() {
         assert_eq!(clean("N\x08NA\x08AM\x08ME\x08E\n"), "NAME\n");
         assert_eq!(clean("\x1b[1mbold\x1b[0m\r\n\n\n\nx"), "bold\n\nx\n");
+    }
+
+    #[test]
+    fn cache_key_changes_with_the_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tool");
+        std::fs::write(&bin, "v1").unwrap();
+        let sources = Sources {
+            help: true,
+            man: false,
+            urls: vec![],
+        };
+        let a = cache_key("tool", &sources, Some(&bin));
+        std::fs::write(&bin, "version two").unwrap();
+        let b = cache_key("tool", &sources, Some(&bin));
+        assert_ne!(a, b, "an upgraded binary must not reuse cached docs");
+        assert_ne!(cache_key("tool", &sources, None), a);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn endless_output_is_bounded() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "yes 'help text'"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let (out, _) = tokio::time::timeout(Duration::from_secs(10), run_bounded(cmd))
+            .await
+            .expect("bounded read returns")
+            .unwrap();
+        assert!(out.len() <= MAX_COMMAND_OUTPUT + 1);
     }
 
     #[test]

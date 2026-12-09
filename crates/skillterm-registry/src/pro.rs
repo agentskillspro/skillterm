@@ -197,6 +197,15 @@ pub struct Published {
     pub scan: String,
 }
 
+/// How strictly to verify a download.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Trust<'a> {
+    /// Keys to trust instead of the server's published keys (authoritative).
+    pub keys: Option<&'a KeyDocument>,
+    /// Require a valid signature even if the server publishes no keys.
+    pub require_signature: bool,
+}
+
 /// AgentSkillsPro API client.
 #[derive(Debug, Clone)]
 pub struct ProClient {
@@ -353,40 +362,72 @@ impl ProClient {
 
     /// Download, verify and unpack a skill.
     ///
-    /// The SHA-256 is always checked when the server provides one. When the
-    /// response is signed, the signature must verify against `keys` (or, if
-    /// `keys` is `None`, the server's published keys).
+    /// Verification never fails open:
+    /// - the response must be for the requested slug (and pinned version);
+    /// - a SHA-256 is required and must match the bytes;
+    /// - a signature is required whenever the caller passes trusted keys,
+    ///   asks for one (`trust.require_signature`, e.g. when updating a skill
+    ///   that was installed signed), or the server publishes signing keys.
+    ///   Trusted keys passed by the caller are authoritative: an unknown key id
+    ///   is rejected, never looked up elsewhere.
     pub async fn fetch(
         &self,
         slug: &str,
         version: Option<&str>,
-        keys: Option<&KeyDocument>,
+        trust: Trust<'_>,
     ) -> Result<Staged, RegistryError> {
         let info = self.download_info(slug, version).await?;
+        if info.slug != slug {
+            return Err(RegistryError::Signature(format!(
+                "asked for '{slug}' but the registry answered with '{}'",
+                info.slug
+            )));
+        }
+        if let Some(v) = version
+            && info.version.trim_start_matches('v') != v.trim_start_matches('v')
+        {
+            return Err(RegistryError::Signature(format!(
+                "asked for {slug}@{v} but the registry answered with version {}",
+                info.version
+            )));
+        }
+        let expected = info.sha256.as_deref().ok_or_else(|| {
+            RegistryError::Signature(format!(
+                "the registry sent no sha256 for '{slug}'; refusing to install unverified bytes"
+            ))
+        })?;
         let bytes = http::get_bytes(&self.downloads, &info.bundle_url, None, slug).await?;
-        let sha = match &info.sha256 {
-            Some(expected) => Some(http::check_sha256(
-                &format!("{slug} bundle"),
-                expected,
-                &bytes,
-            )?),
-            None => None,
+        let sha = http::check_sha256(&format!("{slug} bundle"), expected, &bytes)?;
+
+        let doc = match trust.keys {
+            Some(k) => Some(k.clone()),
+            None => match self.public_keys().await {
+                Ok(d) => Some(d),
+                // A server that predates signing has no key document. That is
+                // only acceptable when nothing else demands a signature.
+                Err(RegistryError::NotFound(_)) => None,
+                Err(e) => return Err(e),
+            },
         };
+        let server_signs = doc.as_ref().is_some_and(|d| !d.keys.is_empty());
+        let must_sign = trust.require_signature || trust.keys.is_some() || server_signs;
         let mut signed = false;
-        if let (Some(sig), Some(key_id)) = (&info.signature, &info.key_id) {
-            let sha = sha.as_deref().ok_or_else(|| {
-                RegistryError::Signature("signed response without a sha256".into())
-            })?;
-            let fetched;
-            let doc = match keys {
-                Some(k) if k.keys.iter().any(|x| &x.key_id == key_id) => k,
-                _ => {
-                    fetched = self.public_keys().await?;
-                    &fetched
-                }
-            };
-            verify::verify_bundle(doc, key_id, &info.slug, &info.version, sha, sig)?;
-            signed = true;
+        match (&info.signature, &info.key_id) {
+            (Some(sig), Some(key_id)) => {
+                let doc = doc.as_ref().ok_or_else(|| {
+                    RegistryError::Signature(
+                        "signed bundle but the registry publishes no keys".into(),
+                    )
+                })?;
+                verify::verify_bundle(doc, key_id, &info.slug, &info.version, &sha, sig)?;
+                signed = true;
+            }
+            _ if must_sign => {
+                return Err(RegistryError::Signature(format!(
+                    "'{slug}' arrived unsigned from a registry that signs its bundles; refusing (possible downgrade or tampering)"
+                )));
+            }
+            _ => {}
         }
 
         let tempdir = tempfile::Builder::new()
@@ -403,7 +444,7 @@ impl ProClient {
                 id: Some(info.slug),
                 version: Some(info.version),
                 reference: None,
-                sha256: sha,
+                sha256: Some(sha),
                 signed,
             },
         })
@@ -661,7 +702,7 @@ mod tests {
             .mount(&server)
             .await;
         let staged = ProClient::new(server.uri(), Some("tok".into()))
-            .fetch("jq", None, None)
+            .fetch("jq", None, Trust::default())
             .await
             .unwrap();
         assert!(staged.root.join("SKILL.md").is_file());
@@ -711,10 +752,182 @@ mod tests {
             .mount(&server)
             .await;
         let err = ProClient::new(server.uri(), None)
-            .fetch("jq", None, None)
+            .fetch("jq", None, Trust::default())
             .await
             .unwrap_err();
         assert!(matches!(err, RegistryError::Integrity { .. }));
+    }
+
+    /// Serve a download response built from `fields` plus the bundle, and
+    /// optionally a signing-key document.
+    async fn serve(
+        fields: serde_json::Value,
+        keys: Option<serde_json::Value>,
+    ) -> (MockServer, Vec<u8>) {
+        let server = MockServer::start().await;
+        let bytes = bundle();
+        let mut body = json!({
+            "slug": "jq", "version": "1.0.0",
+            "bundle_url": format!("{}/b", server.uri()),
+            "sha256": http::sha256_hex(&bytes),
+        });
+        for (k, v) in fields.as_object().unwrap() {
+            if v.is_null() {
+                body.as_object_mut().unwrap().remove(k);
+            } else {
+                body[k] = v.clone();
+            }
+        }
+        Mock::given(method("GET"))
+            .and(path("/v1/skills/jq/download"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/b"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .mount(&server)
+            .await;
+        if let Some(k) = keys {
+            Mock::given(method("GET"))
+                .and(path("/.well-known/asp-pubkey.json"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(k))
+                .mount(&server)
+                .await;
+        }
+        (server, bytes)
+    }
+
+    fn signing() -> (SigningKey, serde_json::Value) {
+        let sk = SigningKey::from_bytes(&[9u8; 32]);
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let doc = json!({"keys": [{"key_id": "k1", "alg": "ed25519",
+            "public_key": b64.encode(sk.verifying_key().as_bytes()), "status": "current"}]});
+        (sk, doc)
+    }
+
+    fn sign(sk: &SigningKey, slug: &str, version: &str, bytes: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(
+            sk.sign(&verify::bundle_message(
+                slug,
+                version,
+                &http::sha256_hex(bytes),
+            ))
+            .to_bytes(),
+        )
+    }
+
+    #[tokio::test]
+    async fn missing_sha256_is_refused() {
+        let (server, _) = serve(json!({"sha256": null}), None).await;
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", None, Trust::default())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no sha256"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn unsigned_from_a_signing_server_is_refused() {
+        let (_, doc) = signing();
+        let (server, _) = serve(json!({}), Some(doc)).await;
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", None, Trust::default())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("arrived unsigned"), "{err}");
+        // Only the signature is missing: a key id alone is still refused.
+        let (_, doc) = signing();
+        let (server, _) = serve(json!({"key_id": "k1"}), Some(doc)).await;
+        assert!(
+            ProClient::new(server.uri(), None)
+                .fetch("jq", None, Trust::default())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn unsigned_from_a_server_without_signing_is_allowed_unless_required() {
+        let (server, _) = serve(json!({}), None).await; // pubkey endpoint 404s
+        let ok = ProClient::new(server.uri(), None)
+            .fetch("jq", None, Trust::default())
+            .await
+            .unwrap();
+        assert!(!ok.origin.signed);
+        let strict = Trust {
+            keys: None,
+            require_signature: true,
+        };
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", None, strict)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("arrived unsigned"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn substituted_skill_or_version_is_refused() {
+        let (sk, doc) = signing();
+        let other = bundle();
+        // A valid signature, but for a different skill.
+        let sig = sign(&sk, "evil", "1.0.0", &other);
+        let (server, _) = serve(
+            json!({"slug": "evil", "signature": sig, "key_id": "k1"}),
+            Some(doc.clone()),
+        )
+        .await;
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", None, Trust::default())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("answered with 'evil'"), "{err}");
+        // A pinned version must match exactly.
+        let sig = sign(&sk, "jq", "0.9.0", &other);
+        let (server, _) = serve(
+            json!({"version": "0.9.0", "signature": sig, "key_id": "k1"}),
+            Some(doc),
+        )
+        .await;
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", Some("1.0.0"), Trust::default())
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("answered with version 0.9.0"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn trusted_keys_are_authoritative() {
+        let (sk, server_doc) = signing();
+        let bytes = bundle();
+        let sig = sign(&sk, "jq", "1.0.0", &bytes);
+        // The server would vouch for k1, but the caller trusts only k2.
+        let (server, _) = serve(json!({"signature": sig, "key_id": "k1"}), Some(server_doc)).await;
+        let only_k2: KeyDocument = serde_json::from_value(json!({"keys": [{"key_id": "k2", "alg": "ed25519",
+            "public_key": base64::engine::general_purpose::STANDARD.encode([1u8; 32]), "status": "current"}]})).unwrap();
+        let trust = Trust {
+            keys: Some(&only_k2),
+            require_signature: false,
+        };
+        let err = ProClient::new(server.uri(), None)
+            .fetch("jq", None, trust)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown signing key"), "{err}");
+        let pubkey_calls = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path().contains("pubkey"))
+            .count();
+        assert_eq!(
+            pubkey_calls, 0,
+            "trusted keys must not fall back to the server's keys"
+        );
     }
 
     #[tokio::test]

@@ -79,52 +79,99 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
 /// word matching an installed skill's directory name or a `tool:` prefix.
 pub fn relevant_skills(input: &str, dirs: &[PathBuf]) -> Vec<(String, String)> {
     let words: Vec<String> = input
-        .split(|c: char| c.is_whitespace() || matches!(c, '|' | ';' | '&' | '(' | ')' | '"' | '\''))
+        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'))
         .filter(|w| !w.is_empty())
         .map(|w| w.to_lowercase())
         .collect();
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut used = 0usize;
+    // Every installed skill once (first directory wins), with its frontmatter.
+    let mut skills: Vec<Skill> = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .collect();
-        names.sort();
-        for name in names {
-            if out.iter().any(|(n, _)| *n == name) {
-                continue;
+        for skill in Skill::load_all(dir).unwrap_or_default() {
+            if !skills.iter().any(|s| s.dir_name() == skill.dir_name()) {
+                skills.push(skill);
             }
-            let matches = words.iter().any(|w| {
+        }
+    }
+    skills.sort_by_key(|s| s.dir_name());
+
+    // 1. Skills for tools named in the request.
+    let named: Vec<&Skill> = skills
+        .iter()
+        .filter(|s| {
+            let name = s.dir_name();
+            words.iter().any(|w| {
                 *w == name
                     || name.starts_with(&format!("{w}-"))
                     || w.starts_with(&format!("{name}-"))
-            });
-            if !matches {
-                continue;
-            }
-            let Ok(skill) = Skill::load(&dir.join(&name)) else {
-                continue;
-            };
-            let Ok(body) = std::fs::read_to_string(skill.path.join("SKILL.md")) else {
-                continue;
-            };
-            let body: String = body
-                .chars()
-                .take(SKILL_BUDGET.saturating_sub(used))
-                .collect();
-            if body.is_empty() {
-                break;
-            }
-            used += body.len();
-            out.push((name, body));
+            })
+        })
+        .collect();
+    // 2. If no tool is named, the skills whose description or tags share the
+    //    request's distinctive words ("pods" → kubectl), best two.
+    let chosen: Vec<&Skill> = if !named.is_empty() {
+        named
+    } else {
+        let terms: Vec<&String> = words
+            .iter()
+            .filter(|w| w.chars().count() >= 4 && !STOPWORDS.contains(&w.as_str()))
+            .collect();
+        let mut scored: Vec<(usize, &Skill)> = skills
+            .iter()
+            .map(|s| {
+                let haystack = format!(
+                    "{} {}",
+                    s.metadata.description.to_lowercase(),
+                    s.metadata.get_tags().join(" ").to_lowercase()
+                );
+                let hay_words: std::collections::HashSet<&str> = haystack
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let score = terms
+                    .iter()
+                    .filter(|t| {
+                        hay_words.contains(t.as_str())
+                            || hay_words.contains(t.trim_end_matches('s'))
+                    })
+                    .count();
+                (score, s)
+            })
+            .filter(|(score, _)| *score > 0)
+            .collect();
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.dir_name().cmp(&b.1.dir_name()))
+        });
+        scored.into_iter().take(2).map(|(_, s)| s).collect()
+    };
+
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for skill in chosen {
+        let Ok(body) = std::fs::read_to_string(skill.path.join("SKILL.md")) else {
+            continue;
+        };
+        let body: String = body
+            .chars()
+            .take(SKILL_BUDGET.saturating_sub(used))
+            .collect();
+        if body.is_empty() {
+            break;
         }
+        used += body.len();
+        out.push((skill.dir_name(), body));
     }
     out
 }
+
+/// Words too common to signal which tool a request is about.
+const STOPWORDS: &[&str] = &[
+    "that", "this", "with", "from", "into", "what", "when", "where", "which", "show", "list",
+    "make", "find", "give", "have", "file", "files", "using", "about", "there", "their", "them",
+    "then", "than", "only", "some", "more", "most", "every", "each", "should", "would", "could",
+    "please", "need", "want", "running", "command", "commands", "line", "the", "and", "for", "all",
+    "any",
+];
 
 /// Pull a single command out of a model reply.
 pub fn extract_command(reply: &str) -> String {
@@ -180,5 +227,37 @@ mod tests {
         let names: Vec<_> = got.iter().map(|g| g.0.as_str()).collect();
         assert_eq!(names, vec!["jq", "kubectl", "kubectl-debug"]);
         assert!(relevant_skills("make coffee", &[d.path().to_path_buf()]).is_empty());
+    }
+
+    #[test]
+    fn falls_back_to_description_keywords() {
+        let d = tempfile::tempdir().unwrap();
+        for (n, desc) in [
+            (
+                "kubectl",
+                "Kubernetes client: list pods, deployments and services.",
+            ),
+            ("ffmpeg", "Convert, cut and resize video and audio files."),
+        ] {
+            std::fs::create_dir_all(d.path().join(n)).unwrap();
+            std::fs::write(
+                d.path().join(n).join("SKILL.md"),
+                format!("---\nname: {n}\ndescription: \"{desc}\"\n---\nbody"),
+            )
+            .unwrap();
+        }
+        let dirs = [d.path().to_path_buf()];
+        let names = |q: &str| {
+            relevant_skills(q, &dirs)
+                .into_iter()
+                .map(|s| s.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("show pods that are not running in any namespace"),
+            vec!["kubectl"]
+        );
+        assert_eq!(names("resize this video to 720p"), vec!["ffmpeg"]);
+        assert!(names("what time is it").is_empty());
     }
 }

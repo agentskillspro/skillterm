@@ -49,7 +49,19 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
     let providers = skillterm_agent::detect_all(&overrides);
     let requested = llm::requested(app.provider.as_deref(), &app.cfg);
     let active = match &requested {
-        Ok(Some(id)) => Some((id.to_string(), "selected in settings".to_string())),
+        Ok(Some(id)) => match providers.iter().find(|d| d.id == *id) {
+            // A pinned provider that can't run is a problem, not "active".
+            Some(d) if !d.available => {
+                tips.push(format!(
+                    "{} is selected in your settings but isn't available ({}). {} — or run `skillterm config set provider auto`",
+                    id.display_name(),
+                    d.reason,
+                    id.setup_hint()
+                ));
+                None
+            }
+            _ => Some((id.to_string(), "selected in settings".to_string())),
+        },
         Ok(None) => skillterm_agent::detect(&overrides).map(|d| (d.id.to_string(), d.reason)),
         Err(e) => {
             tips.push(format!("Invalid provider setting: {e}"));

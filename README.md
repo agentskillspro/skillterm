@@ -10,6 +10,8 @@ Your agent guesses flags. skillterm reads the tool's real `--help`, man page or 
 
 ![skillterm writes a jq skill from jq's own --help and man page, then Ctrl+G turns plain English into a kubectl command](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/hero.gif)
 
+<sub>Recorded with skillterm 0.1.0 in a demo container. Claude Code's responses are replayed from real runs and the wait is shortened; real generation takes 1–3 minutes.</sub>
+
 - **Free, local, no account.** It uses whatever LLM you already have and works out of the box.
 - **Grounded in real docs.** Skills are written from the tool installed on your machine, not from memory.
 - **Lands where your agent looks.** `~/.claude/skills` when Claude Code is set up, or your repo's `.claude/skills` with `--project`.
@@ -28,7 +30,7 @@ skillterm finds an LLM automatically, in this order:
 | You have | skillterm uses it |
 |---|---|
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` or `GROQ_API_KEY` | direct API call |
-| Claude Code, Codex CLI, Gemini CLI, Cursor Agent or opencode installed | runs it headless with its tools switched off |
+| Claude Code, Codex CLI, Gemini CLI, Cursor Agent or opencode installed | runs it headless in an empty temporary folder ([what each one can do](#how-agent-clis-are-run)) |
 | Ollama (`OLLAMA_HOST`) or any command that reads stdin | local models, your own wrapper |
 
 Run `skillterm` with no arguments for a quickstart tailored to your machine, or `skillterm doctor` to see exactly what it found:
@@ -73,7 +75,7 @@ skillterm install gh:anthropics/skills/skills/pdf      # any GitHub repo
 skillterm install ./my-skill                           # a folder, .tar.gz or SKILL.md
 ```
 
-Registry installs are checked against their SHA-256 before anything reaches your skills folder, and AgentSkillsPro bundles are also Ed25519-signature verified. GitHub, git and local sources have nothing to check against, so review them before installing.
+Registry installs are checked against their SHA-256 before anything reaches your skills folder. AgentSkillsPro bundles must also carry a valid Ed25519 signature whenever the registry signs (set `require_signatures = true` to always require one), and a skill installed signed can't be updated to an unsigned copy. GitHub, git and local sources have nothing to check against, so review them before installing. `update` never overwrites a skill you've edited unless you pass `--force`.
 
 ![Installing kubectl and gh skills from the community registry, then listing them](https://raw.githubusercontent.com/agentskillspro/skillterm/main/assets/install.gif)
 
@@ -83,7 +85,7 @@ Registry installs are checked against their SHA-256 before anything reaches your
 skillterm index ~/work/team-skills       # any folder with skills/<name>/SKILL.md
 ```
 
-Point everyone's config at the `index.json` it writes (a shared folder or a git repo's raw URL), and `skillterm search` / `install` include your team's skills.
+Point everyone's config at the `index.json` it writes (a shared folder, or a private repo's raw URL with `token_env`; see [Configuration](#configuration-optional)), and `skillterm search` / `install` include your team's skills.
 
 **Keep skills current**
 
@@ -139,10 +141,22 @@ skills_dir = "~/.claude/skills"
 generate = "claude-opus-5-5"
 assist = "claude-haiku-4-5"
 
-[[registries]]                      # add a private team registry: any folder with an index.json
-name = "team"
+# Registries replace the defaults, so list every one you want, in search order.
+[[registries]]
+name = "team"                       # a private team registry: any folder with an index.json
 kind = "index"
 url = "~/work/team-skills/index.json"
+# token_env = "TEAM_SKILLS_TOKEN"   # for an index behind authentication (e.g. a private repo's raw URL)
+
+[[registries]]
+name = "community"
+kind = "index"
+url = "https://raw.githubusercontent.com/agentskillspro/skillterm-registry/main/index.json"
+
+[[registries]]
+name = "pro"
+kind = "pro"
+url = "https://api.agentskillspro.com"
 ```
 
 Environment variables override the file: `SKILLTERM_PROVIDER`, `SKILLTERM_MODEL`, `SKILLTERM_ASSIST_MODEL`, `SKILLTERM_SKILLS_DIR`, `SKILLTERM_HOME`. Full reference: [skillterm.agentskillspro.com/docs](https://skillterm.agentskillspro.com/docs/).
@@ -156,6 +170,18 @@ skillterm search payments --registry pro
 skillterm auth login
 skillterm publish ./my-skill
 ```
+
+## How agent CLIs are run
+
+skillterm reads the documentation itself and passes it to the model as text, so the model never needs to run commands. Each agent CLI gets only its own provider's API key (never your AgentSkillsPro token) and runs in an empty temporary folder:
+
+| Agent CLI | Restriction |
+|---|---|
+| Claude Code | all tools disabled (web search only with `--from-search`), no MCP servers |
+| Codex CLI | read-only sandbox |
+| Gemini CLI, Cursor Agent, opencode | their default non-interactive mode; your own permission settings for those tools apply |
+
+For documentation you don't trust, prefer an API key or Claude Code.
 
 ## Privacy
 

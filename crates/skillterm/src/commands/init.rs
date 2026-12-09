@@ -55,14 +55,21 @@ const ZSH_ASSIST: &str = r#"# skillterm shell integration for zsh
 _skillterm_assist() {
   [[ -z "$BUFFER" ]] && return
   zle -M "skillterm: thinking…"
-  local result
-  result=$(command skillterm assist -- "$BUFFER" 2>&1)
-  if [[ $? -eq 0 && -n "$result" ]]; then
+  local result err errfile rc
+  # The command comes from stdout only; diagnostics go to a temp file so
+  # they can never end up in your command line.
+  errfile=$(mktemp "${TMPDIR:-/tmp}/skillterm.XXXXXX") || return
+  result=$(command skillterm assist -- "$BUFFER" 2>"$errfile")
+  rc=$?
+  err=$(<"$errfile")
+  command rm -f -- "$errfile"
+  if [[ $rc -eq 0 && -n "$result" ]]; then
     BUFFER="$result"
     CURSOR=${#BUFFER}
     zle -M ""
   else
-    zle -M "skillterm: ${${result##*error: }%%$'\n'*}"
+    err=${err##*error: }
+    zle -M "skillterm: ${err%%$'\n'*}"
   fi
   zle redisplay
 }
@@ -93,16 +100,21 @@ const BASH_ASSIST: &str = r#"# skillterm shell integration for bash
 _skillterm_assist() {
   [[ -z "$READLINE_LINE" ]] && return
   printf '\rskillterm: thinking…' >&2
-  local result
-  result=$(command skillterm assist -- "$READLINE_LINE" 2>&1)
-  local status=$?
+  local result err errfile rc
+  # The command comes from stdout only; diagnostics go to a temp file so
+  # they can never end up in your command line.
+  errfile=$(mktemp "${TMPDIR:-/tmp}/skillterm.XXXXXX") || return
+  result=$(command skillterm assist -- "$READLINE_LINE" 2>"$errfile")
+  rc=$?
+  err=$(<"$errfile")
+  command rm -f -- "$errfile"
   printf '\r\033[K' >&2
-  if [[ $status -eq 0 && -n "$result" ]]; then
+  if [[ $rc -eq 0 && -n "$result" ]]; then
     READLINE_LINE="$result"
     READLINE_POINT=${#READLINE_LINE}
   else
-    result="${result##*error: }"
-    printf 'skillterm: %s\n' "${result%%$'\n'*}" >&2
+    err="${err##*error: }"
+    printf 'skillterm: %s\n' "${err%%$'\n'*}" >&2
   fi
 }
 bind -x '"\C-g": _skillterm_assist'
@@ -140,14 +152,18 @@ function _skillterm_assist
     set -l input (commandline)
     test -z "$input"; and return
     echo -n "skillterm: thinking…" >&2
-    set -l result (command skillterm assist -- "$input" 2>&1)
+    # The command comes from stdout only; diagnostics go to a temp file.
+    set -l errfile (mktemp)
+    set -l result (command skillterm assist -- "$input" 2>$errfile)
     set -l code $status
+    set -l err (cat $errfile)
+    rm -f -- $errfile
     echo -ne "\r\033[K" >&2
     if test $code -eq 0 -a -n "$result"
         commandline -r -- (string join \n -- $result)
         commandline -f end-of-line
     else
-        echo "skillterm: "(string replace -r '.*error: ' '' -- $result[-1]) >&2
+        echo "skillterm: "(string replace -r '.*error: ' '' -- $err[-1]) >&2
         commandline -f repaint
     end
 end
@@ -180,11 +196,15 @@ Set-PSReadLineKeyHandler -Chord 'Ctrl+g' -BriefDescription 'skillterm assist' -S
     $line = $null; $cursor = $null
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
     if ([string]::IsNullOrWhiteSpace($line)) { return }
-    $result = & skillterm assist -- $line 2>&1
+    # The command comes from stdout only; diagnostics go to a temp file.
+    $errFile = New-TemporaryFile
+    $result = & skillterm assist -- $line 2>$errFile
+    $err = Get-Content $errFile -ErrorAction SilentlyContinue
+    Remove-Item $errFile -ErrorAction SilentlyContinue
     if ($LASTEXITCODE -eq 0 -and $result) {
         [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, (($result | Out-String).TrimEnd()))
     } else {
-        Write-Host "`nskillterm: $($result | Select-Object -Last 1)" -ForegroundColor Yellow
+        Write-Host "`nskillterm: $(($err | Select-Object -Last 1) -replace '.*error: ', '')" -ForegroundColor Yellow
         [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
     }
 }
@@ -223,6 +243,83 @@ mod tests {
         assert!(script(Shell::Zsh, true).contains("compdef"));
         assert!(!script(Shell::Zsh, false).contains("compdef"));
         assert!(script(Shell::Powershell, true).contains("Ctrl+g"));
+    }
+
+    #[test]
+    fn widgets_never_mix_diagnostics_into_the_command() {
+        for s in [Shell::Zsh, Shell::Bash, Shell::Fish, Shell::Powershell] {
+            let script = script(s, false);
+            assert!(!script.contains("assist -- \"$BUFFER\" 2>&1"));
+            assert!(
+                !script.contains("2>&1"),
+                "stderr must not be merged into the command"
+            );
+        }
+    }
+
+    /// Run the real bash widget against a fake skillterm that prints the
+    /// command on stdout and a log line on stderr.
+    #[cfg(unix)]
+    #[test]
+    fn bash_widget_inserts_only_stdout() {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(bash) = which::which("bash") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("skillterm");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\necho 'INFO noisy log' >&2\necho 'ls -la'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let widget = BASH_ASSIST.replace("bind -x", ": bind -x");
+        let test = format!(
+            "{widget}\nREADLINE_LINE='list files'\n_skillterm_assist 2>/dev/null\nprintf '%s' \"$READLINE_LINE\""
+        );
+        let out = std::process::Command::new(bash)
+            .arg("-c")
+            .arg(test)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ls -la");
+    }
+
+    /// Same check for zsh, where some names (like `status`) are read-only.
+    #[cfg(unix)]
+    #[test]
+    fn zsh_widget_inserts_only_stdout() {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(zsh) = which::which("zsh") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("skillterm");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\necho 'INFO noisy log' >&2\necho 'ls -la'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Stub the line-editor builtins so the widget body runs outside ZLE.
+        let widget = ZSH_ASSIST
+            .replace("zle -N", ": zle -N")
+            .replace("bindkey", ": bindkey");
+        let test = format!(
+            "zle() {{ :; }}\n{widget}\nBUFFER='list files'\n_skillterm_assist\nprintf '%s' \"$BUFFER\""
+        );
+        let out = std::process::Command::new(zsh)
+            .arg("-fc")
+            .arg(test)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "ls -la",
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]

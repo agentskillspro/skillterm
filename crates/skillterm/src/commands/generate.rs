@@ -79,10 +79,13 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         Some(n) => n.clone(),
         None => paths::slugify(&o.tool),
     };
-    if skillterm_registry::validate_slug(&name).is_err() {
+    // Check against the same rules the generated SKILL.md must pass, before
+    // spending anything on the model.
+    let problems = paths::skill_name_problems(&name);
+    if name.is_empty() || !problems.is_empty() {
         return Err(UsageError(format!(
-            "can't derive a skill name from '{}'; pass --name <lowercase-name>",
-            o.tool
+            "'{name}' can't be a skill name ({}); pass --name with lowercase letters, digits and single hyphens",
+            if problems.is_empty() { "empty".to_string() } else { problems.join("; ") }
         ))
         .into());
     }

@@ -49,14 +49,25 @@ pub fn detect_format(bytes: &[u8]) -> Option<Format> {
 
 /// Unpack `bytes` into `dest` (which must exist). Returns the number of files.
 pub fn unpack(bytes: &[u8], dest: &Path) -> Result<usize, RegistryError> {
+    unpack_with(bytes, dest, false)
+}
+
+/// Like [`unpack`], but symlinks and hard links are skipped instead of
+/// rejected (never created). For whole-repository tarballs, where a link
+/// elsewhere in the repo shouldn't block installing an unrelated skill.
+pub fn unpack_skipping_links(bytes: &[u8], dest: &Path) -> Result<usize, RegistryError> {
+    unpack_with(bytes, dest, true)
+}
+
+fn unpack_with(bytes: &[u8], dest: &Path, skip_links: bool) -> Result<usize, RegistryError> {
     match detect_format(bytes) {
         Some(Format::TarZst) => {
             let decoder = zstd::stream::read::Decoder::new(bytes)
                 .map_err(|e| RegistryError::Bundle(format!("bad zstd stream: {e}")))?;
-            unpack_tar(decoder, dest)
+            unpack_tar(decoder, dest, skip_links)
         }
-        Some(Format::TarGz) => unpack_tar(flate2::read::GzDecoder::new(bytes), dest),
-        Some(Format::Tar) => unpack_tar(bytes, dest),
+        Some(Format::TarGz) => unpack_tar(flate2::read::GzDecoder::new(bytes), dest, skip_links),
+        Some(Format::Tar) => unpack_tar(bytes, dest, skip_links),
         Some(Format::SkillMd) => {
             std::fs::write(dest.join("SKILL.md"), bytes)?;
             Ok(1)
@@ -67,7 +78,7 @@ pub fn unpack(bytes: &[u8], dest: &Path) -> Result<usize, RegistryError> {
     }
 }
 
-fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<usize, RegistryError> {
+fn unpack_tar<R: Read>(reader: R, dest: &Path, skip_links: bool) -> Result<usize, RegistryError> {
     let mut archive = tar::Archive::new(reader);
     let mut files = 0usize;
     let mut entries_seen = 0usize;
@@ -100,6 +111,9 @@ fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<usize, RegistryError> {
             std::fs::create_dir_all(&out)?;
             continue;
         }
+        if skip_links && (kind.is_symlink() || kind.is_hard_link()) {
+            continue;
+        }
         if !kind.is_file() {
             return Err(RegistryError::Bundle(format!(
                 "refusing {} entry '{}' (only regular files are allowed)",
@@ -117,9 +131,19 @@ fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<usize, RegistryError> {
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let executable = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
         let mut buf = Vec::new();
         entry.read_to_end(&mut buf)?;
         std::fs::write(&out, &buf)?;
+        // Keep scripts runnable, but never carry over setuid/setgid/sticky or
+        // world-writable bits from the archive.
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755))?;
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
         files += 1;
     }
     Ok(files)
@@ -344,6 +368,41 @@ mod tests {
             assert!(dir.path().join("references/x.md").is_file());
             assert_eq!(find_skill_root(dir.path()).unwrap(), dir.path());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_executable_bits_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut out = Vec::new();
+        {
+            let mut b = tar::Builder::new(&mut out);
+            for (name, mode) in [("SKILL.md", 0o644), ("scripts/run.sh", 0o4777)] {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(2);
+                h.set_mode(mode);
+                h.set_entry_type(tar::EntryType::Regular);
+                h.set_path(name).unwrap();
+                h.set_cksum();
+                b.append(&h, &b"x\n"[..]).unwrap();
+            }
+            b.finish().unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        unpack(&out, dir.path()).unwrap();
+        let mode = |p: &str| {
+            std::fs::metadata(dir.path().join(p))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        assert_eq!(
+            mode("scripts/run.sh"),
+            0o755,
+            "executable, but no setuid or world-write"
+        );
+        assert_eq!(mode("SKILL.md") & 0o111, 0);
     }
 
     #[test]

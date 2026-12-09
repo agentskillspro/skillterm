@@ -99,7 +99,10 @@ impl Env {
         for k in SCRUB {
             c.env_remove(k);
         }
+        // SKILLTERM_HOME wins over HOME, so set it explicitly: a developer's
+        // exported value must never let tests touch their real state.
         c.env("HOME", self.home())
+            .env("SKILLTERM_HOME", self.home().join(".skillterm"))
             .env("USERPROFILE", self.home())
             .env("PATH", &self.path)
             .env("NO_COLOR", "1")

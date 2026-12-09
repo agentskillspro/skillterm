@@ -1,8 +1,11 @@
 //! Installing staged skills into a skills directory, and their provenance.
 //!
-//! Each installed skill gets a `.skillterm.json` recording where it came from,
-//! which powers `update` and `list --outdated`. Installation is atomic: files
-//! are moved into place with a rename, so an agent never sees half a skill.
+//! Each installed skill gets a `.skillterm.json` recording where it came from
+//! and a hash of every file, which powers `update`, `list --outdated` and
+//! local-edit detection. Every install path goes through [`install`], which
+//! validates the skill, refuses symlinks, and moves files into place with a
+//! rename so an agent never sees half a skill. If a replacement can't complete,
+//! the previous version is kept and its location reported.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +29,9 @@ pub struct Record {
     pub installed_at: String,
     /// skillterm version that installed it.
     pub installed_by: String,
+    /// SHA-256 of every installed file (relative path → hex), to detect edits.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 /// Read a skill's provenance, if any.
@@ -36,7 +42,12 @@ pub fn read_record(skill_dir: &Path) -> Option<Record> {
 /// Check that a staged directory is a usable skill. Returns problems that
 /// block installation.
 pub fn check_staged(root: &Path) -> Result<Skill> {
-    let text = std::fs::read_to_string(root.join("SKILL.md")).context("reading SKILL.md")?;
+    let md = root.join("SKILL.md");
+    let meta = std::fs::symlink_metadata(&md).context("the skill has no SKILL.md")?;
+    if !meta.file_type().is_file() {
+        bail!("SKILL.md must be a regular file, not a symlink or directory");
+    }
+    let text = std::fs::read_to_string(&md).context("reading SKILL.md")?;
     let meta = parse_frontmatter(&text).context("SKILL.md has invalid frontmatter")?;
     if meta.name.trim().is_empty() {
         bail!("SKILL.md frontmatter has no name");
@@ -53,8 +64,9 @@ pub fn install_name(skill: &Skill, name: Option<&str>) -> String {
     }
 }
 
-/// Move `staged_root` into `target_dir/name`, replacing an existing install
-/// only when `force`. Writes the provenance record. Returns the final path.
+/// Validate `staged_root` and move it into `target_dir/name`, replacing an
+/// existing install only when `force`. Writes the provenance record (with a
+/// file manifest when `origin` is given). Returns the final path.
 pub fn install(
     staged_root: &Path,
     target_dir: &Path,
@@ -62,6 +74,9 @@ pub fn install(
     origin: Option<&Origin>,
     force: bool,
 ) -> Result<PathBuf> {
+    // Validation is part of installing, not a caller convention: updates and
+    // fresh installs get the same checks.
+    check_staged(staged_root)?;
     let dest = paths::skill_dir(target_dir, name)?;
     std::fs::create_dir_all(target_dir)
         .with_context(|| format!("creating {}", paths::display(target_dir)))?;
@@ -84,6 +99,7 @@ pub fn install(
             origin: o.clone(),
             installed_at: now_rfc3339(),
             installed_by: format!("skillterm {}", env!("CARGO_PKG_VERSION")),
+            files: manifest(&incoming)?,
         };
         std::fs::write(
             incoming.join(ORIGIN_FILE),
@@ -97,21 +113,94 @@ pub fn install(
             .with_context(|| format!("moving aside {}", paths::display(&dest)))?;
     }
     if let Err(e) = std::fs::rename(&incoming, &dest) {
-        if backup.exists() {
-            let _ = std::fs::rename(&backup, &dest);
+        if backup.exists() && std::fs::rename(&backup, &dest).is_err() {
+            // Neither the new nor the old version is in place: keep the
+            // staging directory (it holds the previous version) and say where.
+            let kept = tmp.keep();
+            bail!(
+                "installing into {} failed ({e}) and the previous version could not be restored; it is preserved at {}",
+                paths::display(&dest),
+                paths::display(&kept.join("previous"))
+            );
         }
         return Err(e).with_context(|| format!("installing into {}", paths::display(&dest)));
     }
     Ok(dest)
 }
 
+/// Files whose contents differ from what was installed (edited, added or
+/// deleted), relative to the skill folder. Empty when there is no manifest.
+pub fn local_changes(skill_dir: &Path) -> Vec<String> {
+    let Some(record) = read_record(skill_dir) else {
+        return Vec::new();
+    };
+    if record.files.is_empty() {
+        return Vec::new();
+    }
+    let Ok(now) = manifest(skill_dir) else {
+        return vec!["(unreadable)".into()];
+    };
+    let mut changed: Vec<String> = now
+        .iter()
+        .filter(|(p, h)| record.files.get(*p) != Some(*h))
+        .map(|(p, _)| p.clone())
+        .collect();
+    changed.extend(
+        record
+            .files
+            .keys()
+            .filter(|p| !now.contains_key(*p))
+            .map(|p| format!("{p} (deleted)")),
+    );
+    changed.sort();
+    changed
+}
+
+/// SHA-256 of every regular file under `dir` except the provenance file.
+fn manifest(dir: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    use sha2::{Digest, Sha256};
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d)? {
+            let entry = entry?;
+            let ft = entry.file_type()?;
+            let path = entry.path();
+            if ft.is_dir() {
+                stack.push(path);
+            } else if ft.is_file() {
+                let rel = path
+                    .strip_prefix(dir)
+                    .expect("walk stays under dir")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if rel != ORIGIN_FILE {
+                    out.insert(rel, hex::encode(Sha256::digest(std::fs::read(&path)?)));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Copy a staged skill, refusing symlinks (they could point outside the skill)
+/// and keeping executable bits so bundled scripts still run.
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let ft = entry.file_type()?;
         let to = dest.join(entry.file_name());
-        if ft.is_dir() {
+        if ft.is_symlink() {
+            bail!(
+                "refusing to install a symlink: {}",
+                entry
+                    .path()
+                    .strip_prefix(src)
+                    .unwrap_or(&entry.path())
+                    .display()
+            );
+        } else if ft.is_dir() {
             copy_tree(&entry.path(), &to)?;
         } else if ft.is_file() {
             std::fs::copy(entry.path(), &to)?;
@@ -208,6 +297,53 @@ mod tests {
         // No staging leftovers.
         let leftovers: Vec<_> = std::fs::read_dir(target.path()).unwrap().collect();
         assert_eq!(leftovers.len(), 1);
+    }
+
+    #[test]
+    fn detects_local_edits() {
+        let src = staged();
+        let target = tempfile::tempdir().unwrap();
+        let dest = install(src.path(), target.path(), "demo", Some(&origin()), false).unwrap();
+        assert!(local_changes(&dest).is_empty());
+        std::fs::write(
+            dest.join("SKILL.md"),
+            "---\nname: demo\ndescription: mine\n---\n",
+        )
+        .unwrap();
+        std::fs::write(dest.join("notes.md"), "added").unwrap();
+        std::fs::remove_file(dest.join("references/a.md")).unwrap();
+        assert_eq!(
+            local_changes(&dest),
+            vec!["SKILL.md", "notes.md", "references/a.md (deleted)"]
+        );
+    }
+
+    #[test]
+    fn invalid_or_symlinked_skills_never_replace_an_install() {
+        let src = staged();
+        let target = tempfile::tempdir().unwrap();
+        let dest = install(src.path(), target.path(), "demo", None, false).unwrap();
+        let bad = tempfile::tempdir().unwrap();
+        std::fs::write(bad.path().join("SKILL.md"), "no frontmatter").unwrap();
+        assert!(install(bad.path(), target.path(), "demo", None, true).is_err());
+        assert!(
+            std::fs::read_to_string(dest.join("SKILL.md"))
+                .unwrap()
+                .contains("name: demo")
+        );
+        #[cfg(unix)]
+        {
+            let linked = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(src.path().join("SKILL.md"), linked.path().join("SKILL.md"))
+                .unwrap();
+            let err = install(linked.path(), target.path(), "demo", None, true).unwrap_err();
+            assert!(err.to_string().contains("regular file"), "{err}");
+            let nested = staged();
+            std::os::unix::fs::symlink("/etc/passwd", nested.path().join("references/passwd"))
+                .unwrap();
+            let err = install(nested.path(), target.path(), "demo", None, true).unwrap_err();
+            assert!(err.to_string().contains("symlink"), "{err}");
+        }
     }
 
     #[test]

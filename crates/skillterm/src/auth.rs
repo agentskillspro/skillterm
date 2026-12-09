@@ -35,9 +35,43 @@ pub fn load() -> Option<Credentials> {
     toml::from_str(&text).ok()
 }
 
-/// The token to send, if any.
-pub fn token() -> Option<String> {
-    config::env("SKILLTERM_TOKEN").or_else(|| load().map(|c| c.token))
+/// The token to send to `api_url`, if any.
+///
+/// Credentials are scoped to the API they were issued by: a stored token is
+/// only returned for that exact (normalised) URL, so a crafted registry URL
+/// (for example in a cloned repo's `.skillterm.json`) can never receive it.
+/// `SKILLTERM_TOKEN` is scoped to `configured_api`, the AgentSkillsPro URL in
+/// effect for this run.
+pub fn token_for(api_url: &str, configured_api: &str) -> Option<String> {
+    let target = normalize(api_url);
+    if let Some(t) = config::env("SKILLTERM_TOKEN") {
+        return (target == normalize(configured_api)).then_some(t);
+    }
+    load()
+        .filter(|c| normalize(&c.api_url) == target)
+        .map(|c| c.token)
+}
+
+/// Lowercase scheme/host, no trailing slash, so equivalent URLs compare equal.
+fn normalize(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+            let path = if path.is_empty() {
+                String::new()
+            } else {
+                format!("/{path}")
+            };
+            format!(
+                "{}://{}{}",
+                scheme.to_ascii_lowercase(),
+                host.to_ascii_lowercase(),
+                path
+            )
+        }
+        None => url.to_string(),
+    }
 }
 
 /// Save credentials with owner-only permissions.
@@ -77,4 +111,25 @@ fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(p, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize;
+
+    #[test]
+    fn urls_normalise() {
+        assert_eq!(
+            normalize("HTTPS://API.Example.com/"),
+            "https://api.example.com"
+        );
+        assert_eq!(
+            normalize("https://api.example.com/v1/"),
+            "https://api.example.com/v1"
+        );
+        assert_ne!(
+            normalize("https://api.example.com.evil.io"),
+            normalize("https://api.example.com")
+        );
+    }
 }

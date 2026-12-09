@@ -111,7 +111,10 @@ impl App {
 
     /// A AgentSkillsPro client, with the login token when present.
     pub fn pro(&self) -> ProClient {
-        ProClient::new(self.cfg.pro_url(), auth::token())
+        ProClient::new(
+            self.cfg.pro_url(),
+            auth::token_for(&self.cfg.pro_url(), &self.cfg.pro_url()),
+        )
     }
 
     /// The configured registries, in search order.
@@ -128,14 +131,20 @@ impl App {
                     } else {
                         r.url
                     };
-                    Registry::Index(IndexClient::new(
-                        r.name.clone(),
-                        url,
-                        Some(cache.join(format!("{}.json", paths::slugify(&r.name)))),
-                    ))
+                    Registry::Index(
+                        IndexClient::new(
+                            r.name.clone(),
+                            url,
+                            Some(cache.join(format!("{}.json", paths::slugify(&r.name)))),
+                        )
+                        .with_token(r.token_env.as_deref().and_then(config::env)),
+                    )
                 }
                 RegistryKind::Pro => Registry::Pro {
-                    client: ProClient::new(r.url, auth::token()),
+                    client: ProClient::new(
+                        r.url.clone(),
+                        auth::token_for(&r.url, &self.cfg.pro_url()),
+                    ),
                     name: r.name,
                 },
             })

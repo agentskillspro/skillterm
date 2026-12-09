@@ -26,6 +26,10 @@ pub struct Opts {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// Replace skills even if you edited them locally (your edits are lost)
+    #[arg(long)]
+    pub force: bool,
+
     /// Skills folder [default: your agent's skills folder]
     #[arg(long, value_name = "DIR")]
     pub skills_dir: Option<PathBuf>,
@@ -36,6 +40,8 @@ pub struct Opts {
 pub enum Status {
     /// Up to date.
     Current,
+    /// The installed version is newer than the source's.
+    Ahead(String),
     /// A newer version exists.
     Outdated(String),
     /// Source has no versions (git, GitHub): update re-fetches.
@@ -52,6 +58,7 @@ impl Status {
     pub fn label(&self) -> String {
         match self {
             Status::Current => "up to date".into(),
+            Status::Ahead(v) => format!("newer than the registry's {v}"),
             Status::Outdated(v) => format!("{v} available"),
             Status::Unversioned => "unversioned".into(),
             Status::Local => "local".into(),
@@ -104,23 +111,22 @@ pub async fn check(app: &App, items: &[Tracked]) -> Vec<Status> {
                         Status::Unknown(format!("registry '{}' is not configured", o.location));
                     continue;
                 };
-                let entry =
-                    index_cache
-                        .entry(o.location.clone())
-                        .or_insert(match client.load().await {
-                            Ok(l) => Ok(l.index),
-                            Err(e) => Err(e.to_string()),
-                        });
-                match entry {
+                // Load each registry once, however many skills come from it.
+                if !index_cache.contains_key(&o.location) {
+                    let loaded = match client.load().await {
+                        Ok(l) if l.stale => {
+                            Err("registry unreachable; only a cached copy is available".to_string())
+                        }
+                        Ok(l) => Ok(l.index),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    index_cache.insert(o.location.clone(), loaded);
+                }
+                match &index_cache[&o.location] {
                     Err(e) => Status::Unknown(e.clone()),
                     Ok(index) => match index.get(o.id.as_deref().unwrap_or(&t.skill.dir_name())) {
                         None => Status::Missing,
-                        Some(e)
-                            if Some(&e.version) != o.version.as_ref() && !e.version.is_empty() =>
-                        {
-                            Status::Outdated(e.version.clone())
-                        }
-                        Some(_) => Status::Current,
+                        Some(e) => compare(o.version.as_deref(), &e.version),
                     },
                 }
             }
@@ -140,7 +146,21 @@ pub async fn check(app: &App, items: &[Tracked]) -> Vec<Status> {
     }
 
     for (url, batch) in pro_batches {
-        let client = skillterm_registry::pro::ProClient::new(url, crate::auth::token());
+        // Only talk to registries the user configured, never to a URL taken
+        // from a skill's provenance file: a cloned repo could plant one.
+        let Some(client) = registries.iter().find_map(|r| match r {
+            Registry::Pro { client, .. }
+                if client.base_url().trim_end_matches('/') == url.trim_end_matches('/') =>
+            {
+                Some(client)
+            }
+            _ => None,
+        }) else {
+            for (i, _, _) in &batch {
+                statuses[*i] = Status::Unknown(format!("registry {url} is not configured"));
+            }
+            continue;
+        };
         let pairs: Vec<(String, String)> = batch
             .iter()
             .map(|(_, s, v)| (s.clone(), v.clone()))
@@ -205,6 +225,29 @@ fn source_for(app: &App, record: &Record, dir_name: &str) -> Option<Source> {
     }
 }
 
+/// Compare an installed version with the source's latest.
+///
+/// Semantic versions (with or without a leading `v`) are ordered properly, so
+/// an installed 2.0.0 is never "updated" to a registry's 1.0.0. Versions that
+/// aren't semver are only compared for equality.
+pub fn compare(installed: Option<&str>, latest: &str) -> Status {
+    let latest = latest.trim();
+    if latest.is_empty() {
+        return Status::Current;
+    }
+    let Some(installed) = installed.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Status::Outdated(latest.to_string());
+    };
+    let parse = |v: &str| semver::Version::parse(v.trim_start_matches('v')).ok();
+    match (parse(installed), parse(latest)) {
+        (Some(a), Some(b)) if b > a => Status::Outdated(latest.to_string()),
+        (Some(a), Some(b)) if b < a => Status::Ahead(latest.to_string()),
+        (Some(_), Some(_)) => Status::Current,
+        _ if installed == latest => Status::Current,
+        _ => Status::Outdated(latest.to_string()),
+    }
+}
+
 pub async fn run(app: &mut App, o: Opts) -> Result<()> {
     let dirs = match &o.skills_dir {
         Some(d) => vec![d.clone()],
@@ -223,6 +266,8 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
 
     let mut updated = 0;
     let mut failed = 0;
+    let mut unchecked = 0;
+    let mut kept_edits = Vec::new();
     for (t, status) in items.iter().zip(&statuses) {
         let name = t.skill.dir_name();
         let wants = match status {
@@ -238,6 +283,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             }
             Status::Unknown(e) => {
                 ui::warn(format!("{name}: couldn't check for updates: {e}"));
+                unchecked += 1;
                 false
             }
             _ => false,
@@ -248,12 +294,23 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         let Some(source) = t.record.as_ref().and_then(|r| source_for(app, r, &name)) else {
             continue;
         };
+        let edits = installed::local_changes(&t.skill.path);
+        if !edits.is_empty() && !o.force {
+            ui::warn(format!(
+                "{name} has local changes ({}); not updating. Re-run with --force to replace them",
+                edits.join(", ")
+            ));
+            kept_edits.push(name);
+            continue;
+        }
         if o.dry_run {
             println!("{} would update {name} ({})", ui::dim("•"), status.label());
             continue;
         }
         let dir = t.skill.path.parent().map(PathBuf::from).unwrap_or_default();
-        match super::install::fetch(app, &source).await {
+        // A skill installed with a verified signature must stay signed.
+        let was_signed = t.record.as_ref().is_some_and(|r| r.origin.signed);
+        match super::install::fetch(app, &source, was_signed).await {
             Ok(staged) => {
                 installed::install(&staged.root, &dir, &name, Some(&staged.origin), true)?;
                 updated += 1;
@@ -275,11 +332,56 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             }
         }
     }
-    if updated == 0 && failed == 0 && !o.dry_run {
+    if updated == 0 && failed == 0 && unchecked == 0 && kept_edits.is_empty() && !o.dry_run {
         println!("{} Everything is up to date.", ui::green("✓"));
     }
     if failed > 0 {
         anyhow::bail!("{failed} skill(s) failed to update");
     }
+    if unchecked > 0 {
+        // Exit non-zero: "nothing to do" can't be claimed when checks failed.
+        return Err(anyhow::Error::new(
+            skillterm_registry::RegistryError::Network {
+                url: "registries".into(),
+                message: format!("couldn't check {unchecked} skill(s) for updates"),
+            },
+        ));
+    }
+    if !kept_edits.is_empty() {
+        anyhow::bail!(
+            "{} skill(s) not updated because of local changes: {}",
+            kept_edits.len(),
+            kept_edits.join(", ")
+        );
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Status, compare};
+
+    #[test]
+    fn version_ordering() {
+        assert_eq!(
+            compare(Some("1.0.0"), "1.1.0"),
+            Status::Outdated("1.1.0".into())
+        );
+        assert_eq!(
+            compare(Some("2.0.0"), "1.0.0"),
+            Status::Ahead("1.0.0".into())
+        );
+        assert_eq!(compare(Some("v1.2.0"), "1.2.0"), Status::Current);
+        assert_eq!(
+            compare(Some("1.0.0-rc.1"), "1.0.0"),
+            Status::Outdated("1.0.0".into())
+        );
+        assert_eq!(compare(Some("2024-01"), "2024-01"), Status::Current);
+        assert_eq!(
+            compare(Some("2024-01"), "2024-02"),
+            Status::Outdated("2024-02".into())
+        );
+        assert_eq!(compare(None, "1.0.0"), Status::Outdated("1.0.0".into()));
+        assert_eq!(compare(Some("1.0.0"), ""), Status::Current);
+    }
 }

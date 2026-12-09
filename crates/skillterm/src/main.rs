@@ -236,7 +236,15 @@ fn init_logging(verbose: u8, command: &Option<Command>) {
         } else {
             default
         };
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default));
+    // Shell integration ignores RUST_LOG unless -v is given: its stdout/stderr
+    // feed straight into the user's prompt.
+    let quiet_integration =
+        matches!(command, Some(Command::Assist(_) | Command::Complete(_))) && verbose == 0;
+    let filter = if quiet_integration {
+        EnvFilter::new("error")
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default))
+    };
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)

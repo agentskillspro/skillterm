@@ -462,6 +462,7 @@ fn broken_pipe_is_quiet() {
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("skillterm"))
         .args(["list", "--format", "plain"])
         .env("HOME", env.home())
+        .env("SKILLTERM_HOME", env.home().join(".skillterm"))
         .env("SKILLTERM_INDEX_URL", "x")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

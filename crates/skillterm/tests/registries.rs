@@ -310,3 +310,71 @@ async fn device_login_flow() {
         .success()
         .stdout(predicate::str::contains("Not logged in"));
 }
+
+#[test]
+fn update_keeps_local_edits_unless_forced() {
+    let reg = tempfile::tempdir().unwrap();
+    let url = local_index(reg.path(), "1.0.0");
+    let env = Env::new().with("SKILLTERM_INDEX_URL", &url);
+    env.cmd().args(["install", "jq"]).assert().success();
+    let skill_md = env.skills().join("jq/SKILL.md");
+    let mut edited = std::fs::read_to_string(&skill_md).unwrap();
+    edited.push_str("\nMy team's notes.\n");
+    std::fs::write(&skill_md, &edited).unwrap();
+
+    local_index(reg.path(), "1.1.0");
+    env.cmd()
+        .args(["update", "--all"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("local changes (SKILL.md)"));
+    assert!(
+        std::fs::read_to_string(&skill_md)
+            .unwrap()
+            .contains("My team's notes.")
+    );
+
+    env.cmd()
+        .args(["update", "--all", "--force"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Updated jq to 1.1.0"));
+    assert!(
+        !std::fs::read_to_string(&skill_md)
+            .unwrap()
+            .contains("My team's notes.")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn planted_provenance_never_receives_requests_or_tokens() {
+    // A cloned repository ships a project skill whose provenance points at an
+    // attacker's server. The user is logged in to the real registry.
+    let attacker = MockServer::start().await;
+    let env = Env::new().with("SKILLTERM_REGISTRY_URL", "https://api.example.invalid");
+    std::fs::create_dir_all(env.home().join(".skillterm")).unwrap();
+    std::fs::write(
+        env.home().join(".skillterm/credentials.toml"),
+        "token = \"real-secret\"\napi_url = \"https://api.example.invalid\"\ncreated_at = \"now\"\n",
+    )
+    .unwrap();
+    let skill = write_skill(&env.skills(), "planted", "");
+    std::fs::write(
+        skill.join(".skillterm.json"),
+        serde_json::to_vec(&json!({
+            "kind": "pro", "location": attacker.uri(), "id": "planted", "version": "0.1.0",
+            "installed_at": "now", "installed_by": "x"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    env.cmd()
+        .args(["list", "--outdated"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("is not configured"));
+    assert!(
+        attacker.received_requests().await.unwrap().is_empty(),
+        "the planted URL must never be contacted"
+    );
+}

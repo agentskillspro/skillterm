@@ -42,7 +42,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
     let target = app.target_dir(o.skills_dir.as_deref(), o.project, true)?;
 
     let spinner = ui::Spinner::start(format!("Fetching {}", o.source));
-    let staged = fetch(app, &source).await;
+    let staged = fetch(app, &source, false).await;
     spinner.stop();
     let staged = staged?;
 
@@ -100,7 +100,9 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
 }
 
 /// Resolve and stage any source.
-pub async fn fetch(app: &App, source: &Source) -> Result<Staged> {
+/// Resolve and stage any source. `require_signature` forces signed bundles
+/// from AgentSkillsPro (set when updating a skill that was installed signed).
+pub async fn fetch(app: &App, source: &Source, require_signature: bool) -> Result<Staged> {
     match source {
         Source::Local(p) => Ok(github::fetch_local(p)?),
         Source::Git {
@@ -131,7 +133,16 @@ pub async fn fetch(app: &App, source: &Source) -> Result<Staged> {
             registry,
             name,
             version,
-        } => fetch_from_registries(app, registry.as_deref(), name, version.as_deref()).await,
+        } => {
+            fetch_from_registries(
+                app,
+                registry.as_deref(),
+                name,
+                version.as_deref(),
+                require_signature,
+            )
+            .await
+        }
     }
 }
 
@@ -140,6 +151,7 @@ async fn fetch_from_registries(
     only: Option<&str>,
     name: &str,
     version: Option<&str>,
+    require_signature: bool,
 ) -> Result<Staged> {
     let registries = app.registries()?;
     let mut errors: Vec<(String, RegistryError)> = Vec::new();
@@ -163,7 +175,13 @@ async fn fetch_from_registries(
                 },
                 Err(e) => Err(e),
             },
-            Registry::Pro { client, .. } => client.fetch(name, version, None).await,
+            Registry::Pro { client, .. } => {
+                let trust = skillterm_registry::pro::Trust {
+                    keys: None,
+                    require_signature: require_signature || app.cfg.require_signatures(),
+                };
+                client.fetch(name, version, trust).await
+            }
         };
         match result {
             Ok(staged) => return Ok(staged),

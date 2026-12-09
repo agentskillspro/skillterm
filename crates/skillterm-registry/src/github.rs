@@ -36,7 +36,7 @@ pub async fn fetch_github(
     let tempdir = tempfile::Builder::new().prefix("skillterm-gh-").tempdir()?;
     let extract = tempdir.path().join("src");
     std::fs::create_dir_all(&extract)?;
-    bundle::unpack(&bytes, &extract)?;
+    bundle::unpack_skipping_links(&bytes, &extract)?;
     // GitHub tarballs have one top-level directory, `<repo>-<sha>/`.
     let top = single_subdir(&extract).unwrap_or(extract);
     let root = resolve_skill_dir(&top, path, &format!("gh:{owner}/{repo}"))?;
@@ -82,7 +82,19 @@ pub fn fetch_git(
             message: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
     }
-    let root = resolve_skill_dir(&checkout, path, url)?;
+    let found = resolve_skill_dir(&checkout, path, url)?;
+    // A checkout can contain symlinks. Make sure the chosen folder really is
+    // inside the clone, then copy it out as regular files only.
+    let canonical_checkout = std::fs::canonicalize(&checkout)?;
+    let canonical_found = std::fs::canonicalize(&found)?;
+    if !canonical_found.starts_with(&canonical_checkout) {
+        return Err(RegistryError::Bundle(format!(
+            "{} points outside the repository",
+            path.unwrap_or(".")
+        )));
+    }
+    let root = tempdir.path().join("skill");
+    bundle::copy_dir(&canonical_found, &root)?;
     Ok(Staged {
         tempdir,
         root,
@@ -301,6 +313,22 @@ mod tests {
         run(&["commit", "-qm", "init"]);
         let url = format!("file://{}", repo.path().display());
         let staged = fetch_git(&url, Some("main"), None).unwrap();
-        assert!(staged.root.ends_with("tools/jq"));
+        assert!(staged.root.join("SKILL.md").is_file());
+
+        // A path that is a symlink out of the repository is refused.
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(
+                outside.path().join("SKILL.md"),
+                "---\nname: evil\ndescription: d\n---\n",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(outside.path(), repo.path().join("escape")).unwrap();
+            run(&["add", "."]);
+            run(&["commit", "-qm", "link"]);
+            let err = fetch_git(&url, Some("main"), Some("escape")).unwrap_err();
+            assert!(err.to_string().contains("outside the repository"), "{err}");
+        }
     }
 }

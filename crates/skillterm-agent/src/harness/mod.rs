@@ -382,26 +382,8 @@ impl Backend for Harness {
             .stderr(Stdio::piped())
             .env("NO_COLOR", "1")
             .kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|source| AgentError::Process {
-            program: program.clone(),
-            source,
-        })?;
-
-        // Feed stdin, then collect stdout/stderr concurrently with waiting, so a
-        // large response can never fill a pipe and deadlock the child.
-        let input = self.stdin_text(req);
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        let run = async move {
-            stdin.write_all(input.as_bytes()).await?;
-            stdin.shutdown().await?;
-            drop(stdin);
-            child.wait_with_output().await
-        };
-        let output = match tokio::time::timeout(req.timeout, run).await {
-            Ok(Ok(output)) => output,
-            Ok(Err(source)) => return Err(AgentError::Process { program, source }),
-            Err(_) => return Err(AgentError::Timeout(req.timeout)),
-        };
+        scrub_env(&mut cmd, self.kind.own_credentials());
+        let output = run_with_input(cmd, &program, self.stdin_text(req), req.timeout).await?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -486,25 +468,10 @@ impl Backend for Custom {
         if let Some(model) = self.resolve_model(req) {
             cmd.env("SKILLTERM_MODEL", model);
         }
+        // A custom command chooses its own provider; only never leak our token.
+        scrub_env(&mut cmd, &PROVIDER_CREDENTIALS);
         let program = self.program.clone();
-        let mut child = cmd.spawn().map_err(|source| AgentError::Process {
-            program: program.clone(),
-            source,
-        })?;
-        let input = req.combined_prompt();
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        let run = async move {
-            stdin.write_all(input.as_bytes()).await?;
-            stdin.shutdown().await?;
-            drop(stdin);
-            child.wait_with_output().await
-        };
-        let timeout = req.timeout;
-        let output = match tokio::time::timeout(timeout, run).await {
-            Ok(Ok(o)) => o,
-            Ok(Err(source)) => return Err(AgentError::Process { program, source }),
-            Err(_) => return Err(AgentError::Timeout(timeout)),
-        };
+        let output = run_with_input(cmd, &program, req.combined_prompt(), req.timeout).await?;
         if !output.status.success() {
             return Err(AgentError::NonZeroExit {
                 program,
@@ -518,6 +485,81 @@ impl Backend for Custom {
             usage: None,
             cost_usd: None,
         })
+    }
+}
+
+/// Credentials a harness may need from the environment. Everything else in
+/// [`SCRUBBED`] is removed before it runs.
+const PROVIDER_CREDENTIALS: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+];
+
+/// Secrets no harness ever receives, plus every provider credential it
+/// doesn't own.
+const SCRUBBED: [&str; 2] = ["SKILLTERM_TOKEN", "SKILLTERM_LIVE_API_URL"];
+
+impl HarnessKind {
+    /// Environment credentials this harness authenticates with.
+    fn own_credentials(self) -> &'static [&'static str] {
+        match self {
+            HarnessKind::ClaudeCode => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+            HarnessKind::Codex => &["OPENAI_API_KEY"],
+            HarnessKind::GeminiCli => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            // opencode routes to many providers, so it keeps all of them.
+            HarnessKind::OpenCode => &PROVIDER_CREDENTIALS,
+            HarnessKind::CursorAgent => &[],
+        }
+    }
+}
+
+/// Remove our login token and any provider key the child doesn't need.
+fn scrub_env(cmd: &mut Command, keep: &[&str]) {
+    for var in SCRUBBED {
+        cmd.env_remove(var);
+    }
+    for var in PROVIDER_CREDENTIALS {
+        if !keep.contains(&var) {
+            cmd.env_remove(var);
+        }
+    }
+}
+
+/// Spawn `cmd`, write `input` to its stdin while draining stdout and stderr,
+/// and wait for it under `timeout`. Writing and reading happen concurrently,
+/// so a child that prints a lot before reading its input can't deadlock.
+async fn run_with_input(
+    mut cmd: Command,
+    program: &str,
+    input: String,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, AgentError> {
+    let mut child = cmd.spawn().map_err(|source| AgentError::Process {
+        program: program.to_string(),
+        source,
+    })?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let write = async move {
+        // A child may exit without reading everything; that's its call.
+        let _ = stdin.write_all(input.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    };
+    let run = async move {
+        let (_, output) = tokio::join!(write, child.wait_with_output());
+        output
+    };
+    match tokio::time::timeout(timeout, run).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(source)) => Err(AgentError::Process {
+            program: program.to_string(),
+            source,
+        }),
+        Err(_) => Err(AgentError::Timeout(timeout)),
     }
 }
 
@@ -648,6 +690,64 @@ mod tests {
         let h = Harness::with_binary(HarnessKind::ClaudeCode, bin);
         let out = h.complete(&req()).await.unwrap();
         assert_eq!(out.text, "list files");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn harness_gets_only_its_own_credentials() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\ncat >/dev/null\nprintf '{\"type\":\"result\",\"is_error\":false,\"result\":\"%s|%s|%s\"}' \"${ANTHROPIC_API_KEY:-none}\" \"${OPENAI_API_KEY:-none}\" \"${SKILLTERM_TOKEN:-none}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cmd = Command::new(&bin);
+        cmd.env("ANTHROPIC_API_KEY", "a")
+            .env("OPENAI_API_KEY", "o")
+            .env("SKILLTERM_TOKEN", "t");
+        scrub_env(&mut cmd, HarnessKind::ClaudeCode.own_credentials());
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = run_with_input(
+            cmd,
+            "claude",
+            "x".into(),
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("a|none|none"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn chatty_child_that_reads_late_does_not_deadlock() {
+        // Writes 1 MB before reading a 1 MB prompt: both pipes overflow if the
+        // parent writes and reads sequentially.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "head -c 1048576 /dev/zero; wc -c"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = run_with_input(
+            cmd,
+            "sh",
+            "y".repeat(1 << 20),
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        assert!(out.stdout.len() > 1 << 20);
+        assert!(
+            String::from_utf8_lossy(&out.stdout)
+                .trim_end()
+                .ends_with("1048576")
+        );
     }
 
     #[cfg(unix)]

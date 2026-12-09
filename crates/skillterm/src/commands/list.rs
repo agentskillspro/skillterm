@@ -87,11 +87,23 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
         let spinner = ui::Spinner::start("Checking for updates");
         let s = update::check(app, &items).await;
         spinner.stop();
+        for (t, st) in items.iter().zip(&s) {
+            if let Status::Unknown(e) = st {
+                ui::warn(format!(
+                    "{}: couldn't check for updates: {e}",
+                    t.skill.dir_name()
+                ));
+            }
+        }
         s.into_iter().map(Some).collect()
     } else {
         vec![None; items.len()]
     };
 
+    let unchecked = statuses
+        .iter()
+        .filter(|s| matches!(s, Some(Status::Unknown(_))))
+        .count();
     let rows: Vec<(Row, Option<Status>)> = items
         .iter()
         .zip(statuses)
@@ -130,7 +142,11 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
         }
         Format::Table => {
             if rows.is_empty() {
-                if o.outdated {
+                if o.outdated && unchecked > 0 {
+                    println!(
+                        "No updates found, but {unchecked} skill(s) couldn't be checked (see warnings)."
+                    );
+                } else if o.outdated {
                     println!("{} Everything is up to date.", ui::green("✓"));
                 } else {
                     let (target, _) = paths::resolve_target(o.skills_dir.as_deref(), &app.cfg)?;

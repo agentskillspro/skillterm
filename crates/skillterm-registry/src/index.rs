@@ -176,6 +176,7 @@ pub struct Loaded {
 pub struct IndexClient {
     name: String,
     url: String,
+    token: Option<String>,
     cache_path: Option<PathBuf>,
     http: reqwest::Client,
 }
@@ -191,9 +192,17 @@ impl IndexClient {
         Self {
             name: name.into(),
             url: url.into(),
+            token: None,
             cache_path,
             http: http::download_client(),
         }
+    }
+
+    /// Send `Authorization: Bearer <token>` for the index and its files
+    /// (for registries hosted behind authentication, such as private repos).
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token.filter(|t| !t.is_empty());
+        self
     }
 
     /// Registry name.
@@ -220,7 +229,9 @@ impl IndexClient {
     pub async fn load(&self) -> Result<Loaded, RegistryError> {
         let fetched = match self.local_path() {
             Some(p) => std::fs::read(&p).map_err(RegistryError::from),
-            None => http::get_bytes(&self.http, &self.url, None, "index.json").await,
+            None => {
+                http::get_bytes(&self.http, &self.url, self.token.as_deref(), "index.json").await
+            }
         };
         match fetched {
             Ok(bytes) => {
@@ -292,28 +303,47 @@ impl IndexClient {
             .tempdir()?;
         let root = tempdir.path().join(&entry.name);
         std::fs::create_dir_all(&root)?;
+        if entry.files.len() > bundle::MAX_ENTRIES {
+            return Err(RegistryError::Bundle(format!(
+                "index entry '{}' lists {} files (limit {})",
+                entry.name,
+                entry.files.len(),
+                bundle::MAX_ENTRIES
+            )));
+        }
         let base = self.files_base(index);
         let entry_dir = entry.path.trim_matches('/');
         let mut manifest = String::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total: u64 = 0;
         for file in &entry.files {
             let rel = Path::new(&file.path);
             let out = bundle::safe_join(&root, rel)?;
+            if !seen.insert(out.clone()) {
+                return Err(RegistryError::Bundle(format!(
+                    "index entry '{}' lists '{}' twice",
+                    entry.name, file.path
+                )));
+            }
             let bytes = match &base {
                 Base::Url(u) => {
                     let source = format!("{u}{entry_dir}/{}", file.path);
-                    http::get_bytes(&self.http, &source, None, &source).await?
+                    http::get_bytes(&self.http, &source, self.token.as_deref(), &source).await?
                 }
                 Base::Dir(d) => {
                     let path =
                         bundle::safe_join(&bundle::safe_join(d, Path::new(entry_dir))?, rel)?;
-                    std::fs::read(&path).map_err(|e| {
-                        RegistryError::Io(std::io::Error::new(
-                            e.kind(),
-                            format!("{}: {e}", path.display()),
-                        ))
-                    })?
+                    read_bounded(&path)?
                 }
             };
+            total += bytes.len() as u64;
+            if total > bundle::MAX_UNPACKED_BYTES {
+                return Err(RegistryError::Bundle(format!(
+                    "'{}' is larger than the {} MB limit",
+                    entry.name,
+                    bundle::MAX_UNPACKED_BYTES / 1024 / 1024
+                )));
+            }
             check_sha256(
                 &format!("{}/{}", entry.name, file.path),
                 &file.sha256,
@@ -343,6 +373,26 @@ impl IndexClient {
             },
         })
     }
+}
+
+/// Read a local registry file, refusing anything over the download limit
+/// before reading it into memory.
+fn read_bounded(path: &Path) -> Result<Vec<u8>, RegistryError> {
+    let io = |e: std::io::Error| {
+        RegistryError::Io(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", path.display()),
+        ))
+    };
+    let meta = std::fs::metadata(path).map_err(io)?;
+    if !meta.is_file() || meta.len() > http::MAX_DOWNLOAD_BYTES as u64 {
+        return Err(RegistryError::Bundle(format!(
+            "{} is not a regular file under {} MB",
+            path.display(),
+            http::MAX_DOWNLOAD_BYTES / 1024 / 1024
+        )));
+    }
+    std::fs::read(path).map_err(io)
 }
 
 fn parse(bytes: &[u8], url: &str) -> Result<Index, RegistryError> {
@@ -501,6 +551,61 @@ mod tests {
         let loaded = offline.load().await.unwrap();
         assert!(loaded.stale);
         assert_eq!(loaded.index.skills.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn duplicate_and_oversized_entries_are_refused() {
+        let (dir, path) = fixture();
+        let client = IndexClient::new("t", path, None);
+        let mut loaded = client.load().await.unwrap();
+        let mut dup = loaded.index.skills[0].clone();
+        dup.files.push(dup.files[0].clone());
+        let err = client.fetch(&loaded.index, &dup).await.unwrap_err();
+        assert!(err.to_string().contains("twice"), "{err}");
+        // A file bigger than the limit is refused before it is read.
+        let big = dir.path().join("skills/jq/references/big.md");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(http::MAX_DOWNLOAD_BYTES as u64 + 1).unwrap();
+        loaded.index.skills[0].files.push(FileEntry {
+            path: "references/big.md".into(),
+            sha256: "0".repeat(64),
+            size: 0,
+        });
+        let err = client
+            .fetch(&loaded.index, &loaded.index.skills[0])
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("not a regular file under"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn private_index_sends_token() {
+        use wiremock::matchers::{header, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("authorization", "Bearer team-secret"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"format": 1, "skills": []})),
+            )
+            .mount(&server)
+            .await;
+        let url = format!("{}/index.json", server.uri());
+        assert!(
+            IndexClient::new("t", url.clone(), None)
+                .load()
+                .await
+                .is_err()
+        );
+        let ok = IndexClient::new("t", url, None)
+            .with_token(Some("team-secret".into()))
+            .load()
+            .await;
+        assert!(ok.is_ok());
     }
 
     #[test]

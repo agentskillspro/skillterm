@@ -136,23 +136,31 @@ pub fn skill_dir(dir: &Path, name: &str) -> Result<PathBuf> {
 
 /// Turn a tool name like `Redis CLI` or `aws s3` into a valid skill name.
 pub fn slugify(name: &str) -> String {
+    // Agent Skills names: lowercase letters, digits and single hyphens, at
+    // most 64 characters, no leading or trailing hyphen.
     let mut out = String::new();
     for c in name.trim().chars() {
         let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
             out.push(c);
-        } else if !out.ends_with('-') {
+        } else if !out.is_empty() && !out.ends_with('-') {
             out.push('-');
         }
     }
-    let out = out
-        .trim_matches(|c| c == '-' || c == '.' || c == '_')
-        .replace("..", ".");
-    out.chars()
-        .take(64)
-        .collect::<String>()
-        .trim_end_matches('-')
-        .to_string()
+    let out: String = out.chars().take(64).collect();
+    out.trim_end_matches('-').to_string()
+}
+
+/// Problems with `name` as an Agent Skills name (the same rules generated
+/// SKILL.md files are validated against). Empty when valid.
+pub fn skill_name_problems(name: &str) -> Vec<String> {
+    let mut meta = crate::skill::SkillMetadata::default();
+    meta.name = name.to_string();
+    meta.description = "-".into();
+    meta.validate()
+        .into_iter()
+        .filter(|p| p.contains("name"))
+        .collect()
 }
 
 /// Display a path with `~` for the home directory.
@@ -174,7 +182,14 @@ mod tests {
         assert_eq!(slugify("Redis CLI"), "redis-cli");
         assert_eq!(slugify("aws s3"), "aws-s3");
         assert_eq!(slugify("--weird//name--"), "weird-name");
-        assert_eq!(slugify("node.js"), "node.js");
+        assert_eq!(slugify("node.js"), "node-js");
+        assert_eq!(slugify("python3.11"), "python3-11");
+        assert_eq!(slugify("foo_bar"), "foo-bar");
+        assert_eq!(slugify(&"a".repeat(80)).len(), 64);
+        for n in ["python3.11", "foo_bar", "--x--", "Redis CLI"] {
+            assert!(skill_name_problems(&slugify(n)).is_empty(), "{n}");
+        }
+        assert!(!skill_name_problems("foo_bar").is_empty());
     }
 
     #[test]
