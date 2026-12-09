@@ -101,7 +101,7 @@ pub fn status_error(status: u16, url: &str, body: &str) -> RegistryError {
     if status == 401 || status == 403 {
         return RegistryError::Unauthorized(if message.is_empty() {
             format!(
-                "{url} requires a AgentSkillsPro login (HTTP {status}). Run `skillterm auth login`."
+                "{url} requires an AgentSkillsPro login (HTTP {status}). Run `skillterm auth login`."
             )
         } else {
             format!("{message} (HTTP {status}). Run `skillterm auth login` if you have an account.")
