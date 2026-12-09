@@ -41,29 +41,29 @@ st="$root/target/debug/skillterm"
 
 echo "starting Postgres and MinIO"
 docker run -d --name "$run_id-pg" -p "127.0.0.1:$pg_port:5432" \
-  -e POSTGRES_USER=csp -e POSTGRES_PASSWORD=csp -e POSTGRES_DB=csp postgres:16 >/dev/null
+  -e POSTGRES_USER=asp -e POSTGRES_PASSWORD=asp -e POSTGRES_DB=asp postgres:16 >/dev/null
 # In-memory storage: independent of host disk space (MinIO refuses writes when
 # the host disk is nearly full).
 docker run -d --name "$run_id-s3" -p "127.0.0.1:$s3_port:9000" --tmpfs /data:size=512m \
   -e MINIO_ROOT_USER=e2e -e MINIO_ROOT_PASSWORD=e2e-secret-only minio/minio:latest server /data >/dev/null
-for _ in $(seq 60); do docker exec "$run_id-pg" pg_isready -U csp >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 60); do docker exec "$run_id-pg" pg_isready -U asp >/dev/null 2>&1 && break; sleep 1; done
 for _ in $(seq 60); do curl -fs "http://127.0.0.1:$s3_port/minio/health/live" >/dev/null && break; sleep 1; done
 docker run --rm --network host --entrypoint sh minio/mc:latest -c \
-  "mc alias set e2e http://127.0.0.1:$s3_port e2e e2e-secret-only >/dev/null && mc mb e2e/csp-e2e >/dev/null"
+  "mc alias set e2e http://127.0.0.1:$s3_port e2e e2e-secret-only >/dev/null && mc mb e2e/asp-e2e >/dev/null"
 
 openssl genpkey -algorithm Ed25519 -out "$work/sign.pem" 2>/dev/null
 
 echo "starting the API on $api"
 (
   cd "$api_repo"
-  CSP_ENV=dev \
-  CSP_DATABASE_URL="postgres://csp:csp@127.0.0.1:$pg_port/csp" \
-  CSP_API_BIND="127.0.0.1:$api_port" \
-  CSP_CONSOLE_URL="http://console.local" \
-  HETZNER_S3_ENDPOINT="http://127.0.0.1:$s3_port" HETZNER_S3_BUCKET=csp-e2e \
+  ASP_ENV=dev \
+  ASP_DATABASE_URL="postgres://asp:asp@127.0.0.1:$pg_port/asp" \
+  ASP_API_BIND="127.0.0.1:$api_port" \
+  ASP_CONSOLE_URL="http://console.local" \
+  HETZNER_S3_ENDPOINT="http://127.0.0.1:$s3_port" HETZNER_S3_BUCKET=asp-e2e \
   HETZNER_S3_KEY=e2e HETZNER_S3_SECRET=e2e-secret-only HETZNER_S3_REGION=us-east-1 \
   HETZNER_S3_PREFIX='' HETZNER_S3_VHOST=false \
-  CSP_SIGN_KEYPAIR_PATH="$work/sign.pem" \
+  ASP_SIGN_KEYPAIR_PATH="$work/sign.pem" \
   exec ./target/debug/api
 ) >"$work/api.log" 2>&1 &
 api_pid=$!
@@ -115,11 +115,11 @@ grep -q "signature verified, sha256 verified" "$work/install.out" && pass "anony
 HOME="$anon" "$st" list --outdated | grep -q "up to date" && pass "list --outdated uses check-updates" || fail "list --outdated uses check-updates"
 
 bundle_url=$(curl -fs "$api/v1/skills/e2e-jq/download" | json "['bundle_url']")
-key=${bundle_url#*/csp-e2e/}
+key=${bundle_url#*/asp-e2e/}
 key=${key%%\?*}
 printf -- '---\nname: e2e-jq\ndescription: tampered\n---\n' >"$work/SKILL.md"
 tar -C "$work" -cf - SKILL.md | docker run --rm -i --network host --entrypoint sh minio/mc:latest -c \
-  "mc alias set e2e http://127.0.0.1:$s3_port e2e e2e-secret-only >/dev/null && mc pipe e2e/csp-e2e/$key >/dev/null"
+  "mc alias set e2e http://127.0.0.1:$s3_port e2e e2e-secret-only >/dev/null && mc pipe e2e/asp-e2e/$key >/dev/null"
 if HOME="$work/anon2" "$st" install pro:e2e-jq >"$work/tamper.out" 2>&1; then
   fail "tampered bundle was installed"
 fi

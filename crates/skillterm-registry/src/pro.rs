@@ -10,7 +10,7 @@
 //! - `GET  /v1/skills/{slug}/download[?version=]` → [`DownloadInfo`] (402 when paid)
 //! - `GET  /v1/skills/{slug}/evals`
 //! - `POST /v1/skills/check-updates`
-//! - `GET  /.well-known/csp-pubkey.json`
+//! - `GET  /.well-known/asp-pubkey.json`
 //! - `POST /v1/auth/device/start`, `POST /v1/auth/device/poll`
 //! - `POST /v1/marketplace/listings`, `.../{slug}/bundle`, `.../{slug}/bundle/confirm`
 
@@ -346,8 +346,8 @@ impl ProClient {
 
     /// The server's published signing keys.
     pub async fn public_keys(&self) -> Result<KeyDocument, RegistryError> {
-        let url = format!("{}/.well-known/csp-pubkey.json", self.base_url);
-        self.json(self.http.get(&url), &url, "csp-pubkey.json")
+        let url = format!("{}/.well-known/asp-pubkey.json", self.base_url);
+        self.json(self.http.get(&url), &url, "asp-pubkey.json")
             .await
     }
 
@@ -385,12 +385,7 @@ impl ProClient {
                     &fetched
                 }
             };
-            verify::verify(
-                doc,
-                key_id,
-                &verify::bundle_message(&info.slug, &info.version, sha),
-                sig,
-            )?;
+            verify::verify_bundle(doc, key_id, &info.slug, &info.version, sha, sig)?;
             signed = true;
         }
 
@@ -490,7 +485,7 @@ impl ProClient {
     ) -> Result<Published, RegistryError> {
         if self.token.is_none() {
             return Err(RegistryError::Unauthorized(
-                "publishing needs a AgentSkillsPro account. Run `skillterm auth login` first."
+                "publishing needs an AgentSkillsPro account. Run `skillterm auth login` first."
                     .into(),
             ));
         }
@@ -659,7 +654,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/.well-known/csp-pubkey.json"))
+            .and(path("/.well-known/asp-pubkey.json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "keys": [{"key_id": "k1", "alg": "ed25519", "public_key": b64.encode(sk.verifying_key().as_bytes()), "status": "current"}]
             })))
@@ -672,6 +667,31 @@ mod tests {
         assert!(staged.root.join("SKILL.md").is_file());
         assert!(staged.origin.signed);
         assert_eq!(staged.origin.sha256.as_deref(), Some(sha.as_str()));
+    }
+
+    #[tokio::test]
+    async fn public_keys_fetches_asp_pubkey() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/.well-known/asp-pubkey.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "keys": [{"key_id": "k1", "alg": "ed25519", "public_key": "AAAA", "status": "current"}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let doc = ProClient::new(server.uri(), None)
+            .public_keys()
+            .await
+            .unwrap();
+        assert_eq!(doc.keys[0].key_id, "k1");
+
+        let missing = MockServer::start().await;
+        let err = ProClient::new(missing.uri(), None)
+            .public_keys()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RegistryError::NotFound(_)));
     }
 
     #[tokio::test]
