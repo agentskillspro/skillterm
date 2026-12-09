@@ -152,6 +152,14 @@ impl Index {
     }
 }
 
+/// Where an index's skill files are read from.
+enum Base {
+    /// A URL prefix ending in `/`.
+    Url(String),
+    /// A local directory.
+    Dir(PathBuf),
+}
+
 /// An index together with how fresh it is.
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -246,17 +254,27 @@ impl IndexClient {
     }
 
     /// The base that entry paths are relative to.
-    fn files_base(&self, index: &Index) -> String {
+    fn files_base(&self, index: &Index) -> Base {
         if let Some(b) = &index.files_base_url {
-            return if b.ends_with('/') {
-                b.clone()
-            } else {
-                format!("{b}/")
-            };
+            if let Some(p) = b.strip_prefix("file://") {
+                return Base::Dir(PathBuf::from(p));
+            }
+            if b.starts_with("http://") || b.starts_with("https://") {
+                return Base::Url(if b.ends_with('/') {
+                    b.clone()
+                } else {
+                    format!("{b}/")
+                });
+            }
+            return Base::Dir(PathBuf::from(b));
         }
-        match self.url.rfind('/') {
-            Some(i) => self.url[..=i].to_string(),
-            None => String::new(),
+        match self.local_path() {
+            // Local index: files live next to it (Path handles `\` on Windows).
+            Some(p) => Base::Dir(p.parent().map(Path::to_path_buf).unwrap_or_default()),
+            None => Base::Url(match self.url.rfind('/') {
+                Some(i) => self.url[..=i].to_string(),
+                None => String::new(),
+            }),
         }
     }
 
@@ -274,16 +292,27 @@ impl IndexClient {
             .tempdir()?;
         let root = tempdir.path().join(&entry.name);
         std::fs::create_dir_all(&root)?;
-        let base = format!("{}{}", self.files_base(index), entry.path.trim_matches('/'));
+        let base = self.files_base(index);
+        let entry_dir = entry.path.trim_matches('/');
         let mut manifest = String::new();
         for file in &entry.files {
             let rel = Path::new(&file.path);
             let out = bundle::safe_join(&root, rel)?;
-            let source = format!("{base}/{}", file.path);
-            let bytes = if source.starts_with("http://") || source.starts_with("https://") {
-                http::get_bytes(&self.http, &source, None, &source).await?
-            } else {
-                std::fs::read(source.strip_prefix("file://").unwrap_or(&source))?
+            let bytes = match &base {
+                Base::Url(u) => {
+                    let source = format!("{u}{entry_dir}/{}", file.path);
+                    http::get_bytes(&self.http, &source, None, &source).await?
+                }
+                Base::Dir(d) => {
+                    let path =
+                        bundle::safe_join(&bundle::safe_join(d, Path::new(entry_dir))?, rel)?;
+                    std::fs::read(&path).map_err(|e| {
+                        RegistryError::Io(std::io::Error::new(
+                            e.kind(),
+                            format!("{}: {e}", path.display()),
+                        ))
+                    })?
+                }
             };
             check_sha256(
                 &format!("{}/{}", entry.name, file.path),
