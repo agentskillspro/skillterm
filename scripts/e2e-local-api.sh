@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Checks read `condition && pass msg || fail msg`; pass always succeeds.
+# shellcheck disable=SC2015
 # End-to-end test of skillterm against a real AgentSkillsPro API running locally.
 #
 #   scripts/e2e-local-api.sh [path/to/api-repo]     # default: ../api-claudeskillspro-com
@@ -40,7 +42,9 @@ st="$root/target/debug/skillterm"
 echo "starting Postgres and MinIO"
 docker run -d --name "$run_id-pg" -p "127.0.0.1:$pg_port:5432" \
   -e POSTGRES_USER=csp -e POSTGRES_PASSWORD=csp -e POSTGRES_DB=csp postgres:16 >/dev/null
-docker run -d --name "$run_id-s3" -p "127.0.0.1:$s3_port:9000" \
+# In-memory storage: independent of host disk space (MinIO refuses writes when
+# the host disk is nearly full).
+docker run -d --name "$run_id-s3" -p "127.0.0.1:$s3_port:9000" --tmpfs /data:size=512m \
   -e MINIO_ROOT_USER=e2e -e MINIO_ROOT_PASSWORD=e2e-secret-only minio/minio:latest server /data >/dev/null
 for _ in $(seq 60); do docker exec "$run_id-pg" pg_isready -U csp >/dev/null 2>&1 && break; sleep 1; done
 for _ in $(seq 60); do curl -fs "http://127.0.0.1:$s3_port/minio/health/live" >/dev/null && break; sleep 1; done
@@ -71,7 +75,7 @@ mkdir -p "$HOME"
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 
 echo "auth"
-"$st" auth status | grep -q "Not logged in" && pass "anonymous by default"
+"$st" auth status | grep -q "Not logged in" && pass "anonymous by default" || fail "anonymous by default"
 "$st" auth login --no-browser >"$work/login.out" 2>&1 &
 login_pid=$!
 for _ in $(seq 20); do grep -qE '^ +[A-Z0-9]{4}-[A-Z0-9]{4}' "$work/login.out" && break; sleep 0.5; done
@@ -88,10 +92,10 @@ session=$(curl -fs -X POST "$api/v1/auth/magic/redeem" -H 'content-type: applica
 curl -fs -X POST "$api/v1/auth/device/approve" -H "authorization: Bearer $session" \
   -H 'content-type: application/json' -d "{\"user_code\":\"$code\"}" >/dev/null
 wait "$login_pid" || { cat "$work/login.out"; fail "auth login failed"; }
-grep -q "Logged in" "$work/login.out" && pass "auth login completes after approval"
+grep -q "Logged in" "$work/login.out" && pass "auth login completes after approval" || fail "auth login completes after approval"
 [ "$(stat -c %a "$HOME/.skillterm/credentials.toml" 2>/dev/null || stat -f %Lp "$HOME/.skillterm/credentials.toml")" = 600 ] \
-  && pass "token stored with mode 600"
-"$st" auth status | grep -q "Logged in to $api" && pass "auth status shows the workspace"
+  && pass "token stored with mode 600" || fail "token stored with mode 600"
+"$st" auth status | grep -q "Logged in to $api" && pass "auth status shows the workspace" || fail "auth status shows the workspace"
 
 echo "publish"
 skill="$work/e2e-jq"
@@ -99,16 +103,16 @@ mkdir -p "$skill/references"
 printf -- '---\nname: e2e-jq\ndescription: Query JSON with jq. Use when filtering JSON on the command line.\nmetadata:\n  version: "1.0.0"\n---\n# jq\n\nSee [filters](references/filters.md).\n' >"$skill/SKILL.md"
 # shellcheck disable=SC2016 # literal backticks (markdown)
 printf '# Filters\n\n%s\n' '`jq .items[]`' >"$skill/references/filters.md"
-"$st" publish "$skill" --vertical devops --category json | grep -q "Published e2e-jq 1.0.0" && pass "publish uploads, server hashes and scans"
-"$st" publish "$skill" --dry-run | grep -q "Valid and packaged" && pass "publish --dry-run validates only"
+"$st" publish "$skill" --vertical devops --category json | grep -q "Published e2e-jq 1.0.0" && pass "publish uploads, server hashes and scans" || fail "publish uploads, server hashes and scans"
+"$st" publish "$skill" --dry-run | grep -q "Valid and packaged" && pass "publish --dry-run validates only" || fail "publish --dry-run validates only"
 
 echo "install"
 anon="$work/anon"
 mkdir -p "$anon"
 HOME="$anon" "$st" install pro:e2e-jq >"$work/install.out" 2>&1 || { cat "$work/install.out"; fail "install failed"; }
-grep -q "signature verified, sha256 verified" "$work/install.out" && pass "anonymous install verifies Ed25519 signature and sha256"
-[ -f "$anon/.skillterm/skills/e2e-jq/references/filters.md" ] && pass "files land in the skills folder"
-HOME="$anon" "$st" list --outdated | grep -q "up to date" && pass "list --outdated uses check-updates"
+grep -q "signature verified, sha256 verified" "$work/install.out" && pass "anonymous install verifies Ed25519 signature and sha256" || fail "anonymous install verifies Ed25519 signature and sha256"
+[ -f "$anon/.skillterm/skills/e2e-jq/references/filters.md" ] && pass "files land in the skills folder" || fail "files land in the skills folder"
+HOME="$anon" "$st" list --outdated | grep -q "up to date" && pass "list --outdated uses check-updates" || fail "list --outdated uses check-updates"
 
 bundle_url=$(curl -fs "$api/v1/skills/e2e-jq/download" | json "['bundle_url']")
 key=${bundle_url#*/csp-e2e/}
@@ -119,23 +123,23 @@ tar -C "$work" -cf - SKILL.md | docker run --rm -i --network host --entrypoint s
 if HOME="$work/anon2" "$st" install pro:e2e-jq >"$work/tamper.out" 2>&1; then
   fail "tampered bundle was installed"
 fi
-grep -q "integrity check failed" "$work/tamper.out" && pass "tampered bundle is refused"
+grep -q "integrity check failed" "$work/tamper.out" && pass "tampered bundle is refused" || fail "tampered bundle is refused"
 
 paid=$(curl -fs "$api/v1/skills" | python3 -c "import json,sys; print(next(r['slug'] for r in json.load(sys.stdin) if r['price_cents']>0))")
 set +e
 HOME="$anon" "$st" install "pro:$paid" >"$work/paid.out" 2>&1
 status=$?
 set -e
-[ "$status" = 4 ] && grep -q "paid skill" "$work/paid.out" && pass "paid skill without purchase exits 4 with a buy link"
+[ "$status" = 4 ] && grep -q "paid skill" "$work/paid.out" && pass "paid skill without purchase exits 4 with a buy link" || fail "paid skill without purchase exits 4 with a buy link"
 
 echo "logout"
-"$st" auth logout | grep -q "Logged out" && pass "auth logout"
-"$st" auth status | grep -q "Not logged in" && pass "status reflects logout"
+"$st" auth logout | grep -q "Logged out" && pass "auth logout" || fail "auth logout"
+"$st" auth status | grep -q "Not logged in" && pass "status reflects logout" || fail "status reflects logout"
 set +e
 "$st" publish "$skill" >/dev/null 2>&1
 status=$?
 set -e
-[ "$status" = 4 ] && pass "publish after logout exits 4"
+[ "$status" = 4 ] && pass "publish after logout exits 4" || fail "publish after logout exits 4"
 
 echo
 echo "all end-to-end checks passed"
