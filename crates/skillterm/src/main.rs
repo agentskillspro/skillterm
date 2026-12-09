@@ -203,6 +203,23 @@ fn reset_sigpipe() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
+
+    // Windows has no SIGPIPE: printing to a closed pipe makes println! panic.
+    // Treat that as the reader being done and exit quietly; keep every other
+    // panic's normal report.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.contains("failed printing to stdout") {
+            std::process::exit(exit::OK as i32);
+        }
+        default_hook(info);
+    }));
 }
 
 fn init_logging(verbose: u8, command: &Option<Command>) {
