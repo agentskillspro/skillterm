@@ -30,7 +30,7 @@ fn inside_codex_installs_where_codex_reads_skills() {
     let v = json_out(out);
     assert_eq!(v["installed"], "demo");
     assert!(
-        v["path"].as_str().unwrap().ends_with(".agents/skills/demo"),
+        std::path::Path::new(v["path"].as_str().unwrap()).ends_with(".agents/skills/demo"),
         "{v}"
     );
     assert!(
@@ -56,7 +56,7 @@ fn inside_claude_code_installs_where_claude_reads_skills() {
         .unwrap();
     let v = json_out(out);
     assert!(
-        v["path"].as_str().unwrap().ends_with(".claude/skills/demo"),
+        std::path::Path::new(v["path"].as_str().unwrap()).ends_with(".claude/skills/demo"),
         "{v}"
     );
     assert_eq!(v["loaded_by"][0], "Claude Code");
@@ -76,7 +76,7 @@ fn explicit_agent_and_skills_dir_win() {
             .unwrap(),
     );
     assert!(
-        v["path"].as_str().unwrap().ends_with(".agents/skills/demo"),
+        std::path::Path::new(v["path"].as_str().unwrap()).ends_with(".agents/skills/demo"),
         "{v}"
     );
     let custom = env.home().join("custom");
@@ -125,8 +125,16 @@ fn sandboxed_agent_falls_back_to_the_project_folder() {
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("isn't writable"));
     let v = json_out(out);
-    let expected = repo.path().join(".agents/skills/demo");
-    assert_eq!(v["path"].as_str().unwrap(), expected.to_str().unwrap());
+    // Canonical paths: on macOS the temp folder is reached through a symlink.
+    let expected = repo
+        .path()
+        .join(".agents/skills/demo")
+        .canonicalize()
+        .unwrap();
+    let got = std::path::Path::new(v["path"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(got, expected);
 }
 
 #[test]
@@ -330,10 +338,7 @@ fn fully_sandboxed_agent_gets_a_staged_skill_and_a_finish_command() {
     assert!(staged.starts_with(&tmp), "{v}");
     assert!(std::path::Path::new(v["use_now"].as_str().unwrap()).is_file());
     assert!(
-        v["intended_path"]
-            .as_str()
-            .unwrap()
-            .ends_with(".agents/skills/demo")
+        std::path::Path::new(v["intended_path"].as_str().unwrap()).ends_with(".agents/skills/demo")
     );
 
     // Outside the sandbox, the finish command completes the install.
