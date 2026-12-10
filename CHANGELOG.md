@@ -20,6 +20,7 @@ friends use your tools correctly the first time.
 - `skillterm setup` installs a bundled skill that teaches your agents to use skillterm; `skillterm guide` prints it.
 - When a sandbox protects every skills folder (Codex keeps `.agents/` read-only), `install`, `generate` and `setup` stage the skill in a temp folder and exit 5 with `use_now` and `finish_with`, so a paid `generate` is never lost or repeated.
 - Plain progress lines instead of spinners when not attached to a terminal.
+- The bundled agent guide asks agents to run each skillterm command on its own, so pre-approved `skillterm` commands aren't blocked by permission checks on chained commands.
 - An unreachable registry is reported as skipped rather than as a raw DNS error when other registries answered.
 
 - **Bring your own LLM, no extra account.** Standalone support for API keys

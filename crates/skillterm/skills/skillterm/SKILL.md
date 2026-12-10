@@ -8,7 +8,9 @@ metadata:
 
 # skillterm for agents
 
-`skillterm` finds, installs and writes Agent Skills (SKILL.md) and puts them where you load skills. Add `--json` to every command and check the exit code. It never prompts when it isn't attached to a terminal.
+`skillterm` finds, installs and writes Agent Skills (SKILL.md) and puts them where you load skills. Add `--json` to every command. It never prompts when it isn't attached to a terminal.
+
+Run each `skillterm` command on its own: don't chain it with `;`, `&&` or `echo $?`. Your harness already reports a non-zero exit code, `--json` errors include `error.exit_code`, and a plain `skillterm ...` command is what users usually pre-approve.
 
 ## Before using an unfamiliar CLI
 

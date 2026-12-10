@@ -104,7 +104,7 @@ That installs a small skillterm skill for each coding agent on your machine (Cla
 
 skillterm is built to be driven by agents:
 
-- **It knows who's calling.** Run from Codex, skills go to `~/.agents/skills`; from Claude Code, to `~/.claude/skills`. Inside a sandbox that can't write there, it uses the repo's project folder; if the sandbox protects that too (Codex does), it stages the skill, so the agent can use it right away, and returns the exact command to finish installing it once approved.
+- **It knows who's calling.** Run from Codex, skills go to `~/.agents/skills`; from Claude Code, to `~/.claude/skills`. Inside a sandbox that can't write there, it uses the repo's project folder; if the sandbox protects that too (Codex and Claude Code's sandbox both do), it stages the skill, so the agent can use it right away, and returns the exact command to finish installing it once approved.
 - **`--json` on every command**, including errors (`{"error": {"message", "exit_code", "hint"}}`), with stable exit codes.
 - **Never prompts** outside a terminal, and long steps print plain progress lines instead of spinners.
 - **`skillterm guide`** gives an agent the whole tool in one page.
