@@ -41,10 +41,6 @@ pub struct Opts {
     /// Output format
     #[arg(long, value_enum, default_value_t = Format::Table)]
     pub format: Format,
-
-    /// Shorthand for --format json
-    #[arg(long)]
-    pub json: bool,
 }
 
 /// One search result.
@@ -63,7 +59,11 @@ pub struct Hit {
 
 pub async fn run(app: &App, o: Opts) -> Result<()> {
     let query = o.query.join(" ");
-    let format = if o.json { Format::Json } else { o.format };
+    let format = if crate::ui::json() {
+        Format::Json
+    } else {
+        o.format
+    };
     let mut hits: Vec<Hit> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut network_errors: Vec<skillterm_registry::RegistryError> = Vec::new();
@@ -146,7 +146,7 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
                         }
                     }
                     Err(e) => {
-                        warnings.push(format!("{}: {e}", client.name()));
+                        warnings.push(skipped(client.name(), &e));
                         network_errors.push(e);
                     }
                 },
@@ -171,7 +171,7 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
                             }
                         }
                         Err(e) => {
-                            warnings.push(format!("{name}: {e}"));
+                            warnings.push(skipped(name, &e));
                             network_errors.push(e);
                         }
                     }
@@ -188,6 +188,14 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
     hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
     hits.truncate(o.limit);
 
+    if remote_ok > 0 {
+        // Other sources answered: a skipped registry is a note, not a failure.
+        for w in warnings.iter_mut() {
+            if w.ends_with(UNREACHABLE) {
+                w.push_str("; results are from the other registries");
+            }
+        }
+    }
     for w in &warnings {
         ui::warn(w);
     }
@@ -279,4 +287,18 @@ fn score_local(s: &Skill, query: &str) -> u32 {
         ..Default::default()
     };
     entry.score(query)
+}
+
+const UNREACHABLE: &str = " skipped (unreachable)";
+
+/// One-line warning for a registry that failed. Network failures are common
+/// (offline, sandboxed, DNS) and shouldn't read like a crash.
+fn skipped(name: &str, e: &skillterm_registry::RegistryError) -> String {
+    match e {
+        skillterm_registry::RegistryError::Network { .. } => {
+            tracing::debug!("{name}: {e}");
+            format!("{name} registry{UNREACHABLE}")
+        }
+        _ => format!("{name}: {e}"),
+    }
 }

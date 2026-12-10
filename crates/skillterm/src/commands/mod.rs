@@ -7,6 +7,7 @@ pub mod completions;
 pub mod config_cmd;
 pub mod doctor;
 pub mod generate;
+pub mod guide;
 pub mod index;
 pub mod init;
 pub mod install;

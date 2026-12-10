@@ -32,6 +32,18 @@ const SCRUB: &[&str] = &[
     "CODEX_HOME",
     "RUST_LOG",
     "CI",
+    // Agent markers: tests run inside agents too, and must not inherit them.
+    "SKILLTERM_AGENT",
+    "SKILLTERM_JSON",
+    "CLAUDECODE",
+    "AI_AGENT",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
+    "GEMINI_CLI",
+    "CURSOR_AGENT",
+    "OPENCODE",
 ];
 
 const HARNESSES: &[&str] = &["claude", "codex", "gemini", "opencode", "cursor-agent"];
@@ -92,6 +104,13 @@ impl Env {
 
     pub fn skills(&self) -> PathBuf {
         self.home().join(".skillterm/skills")
+    }
+
+    /// Like [`Env::cmd`] but run from `dir` (e.g. a project checkout).
+    pub fn cmd_in(&self, dir: &Path) -> Command {
+        let mut c = self.cmd();
+        c.current_dir(dir);
+        c
     }
 
     pub fn cmd(&self) -> Command {

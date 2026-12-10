@@ -117,6 +117,11 @@ pub async fn run(app: &App) -> Result<()> {
     );
     println!(
         "  {} {}",
+        ui::cmd_padded("skillterm setup", 40),
+        ui::dim("# let your agents use skillterm themselves")
+    );
+    println!(
+        "  {} {}",
         ui::cmd_padded("skillterm doctor", 40),
         ui::dim("# check your setup")
     );

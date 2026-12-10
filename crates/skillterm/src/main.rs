@@ -33,6 +33,34 @@ pub mod exit {
     pub const NETWORK: u8 = 3;
     /// Login, API key or payment needed.
     pub const AUTH: u8 = 4;
+    /// The skill was staged, not installed: writing the agent's skills folder
+    /// needs permission outside its sandbox.
+    pub const NEEDS_PERMISSION: u8 = 5;
+}
+
+/// The command printed its outcome already (e.g. a JSON summary) and only
+/// needs to exit with this code.
+#[derive(Debug)]
+pub struct Reported(pub u8);
+
+impl std::fmt::Display for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit {}", self.0)
+    }
+}
+
+impl std::error::Error for Reported {}
+
+/// An extra line of advice for errors an agent or person can act on.
+fn hint(e: &anyhow::Error) -> Option<String> {
+    let network = exit_code(e) == exit::NETWORK;
+    if network && config::env("CODEX_SANDBOX_NETWORK_DISABLED").is_some() {
+        return Some(
+            "this Codex sandbox has no network access; rerun with network enabled (or ask the user to approve it)"
+                .into(),
+        );
+    }
+    None
 }
 
 /// A usage error from our own validation (exit code 2).
@@ -56,7 +84,7 @@ impl std::error::Error for UsageError {}
         Generate Agent Skills (SKILL.md) from --help, man pages or docs with the LLM you already have,\n\
         install skills from the community registry, GitHub or AgentSkillsPro, and turn plain English\n\
         into shell commands with Ctrl+G. Run `skillterm` with no arguments for a personalised quickstart.",
-    after_help = "Docs: https://skillterm.agentskillspro.com/docs/",
+    after_help = "AI agents: run `skillterm guide` for a one-page guide, and add --json to any command.\nDocs: https://skillterm.agentskillspro.com/docs/",
     propagate_version = true
 )]
 struct Cli {
@@ -94,6 +122,14 @@ struct Global {
     /// Disable colored output (also honours NO_COLOR)
     #[arg(long, global = true)]
     no_color: bool,
+
+    /// Machine-readable JSON on stdout, including errors (also SKILLTERM_JSON=1)
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Work for this agent: claude, codex, gemini, cursor, opencode, agents [default: detected]
+    #[arg(long, global = true, value_enum, value_name = "AGENT")]
+    agent: Option<paths::Agent>,
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq, Default)]
@@ -147,6 +183,12 @@ enum Command {
     /// Print shell integration: Ctrl+G assist and skill-powered Tab completion
     Init(commands::init::Opts),
 
+    /// Teach your coding agents to use skillterm (installs its skill for them)
+    Setup(commands::guide::SetupOpts),
+
+    /// Print a concise guide for AI agents using skillterm
+    Guide,
+
     /// Check your setup: LLM, skills folders, registries, shell
     Doctor(commands::doctor::Opts),
 
@@ -173,6 +215,11 @@ fn main() -> ExitCode {
     reset_sigpipe();
     let cli = Cli::parse();
     ui::init(cli.global.no_color, cli.global.quiet);
+    let json = cli.global.json
+        || config::env("SKILLTERM_JSON")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    ui::set_json(json);
+    paths::set_agent_flag(cli.global.agent);
     init_logging(cli.global.verbose, &cli.command);
 
     let runtime = match tokio::runtime::Runtime::new() {
@@ -186,10 +233,24 @@ fn main() -> ExitCode {
     match runtime.block_on(run(cli)) {
         Ok(()) => ExitCode::from(exit::OK),
         Err(e) => {
-            if !quiet_errors {
+            let code = exit_code(&e);
+            if e.downcast_ref::<Reported>().is_some() {
+                // The command already printed its own result.
+            } else if ui::json() {
+                let mut err = serde_json::json!({
+                    "error": { "message": format_error(&e), "exit_code": code }
+                });
+                if let Some(h) = hint(&e) {
+                    err["error"]["hint"] = serde_json::json!(h);
+                }
+                ui::print_json(&err);
+            } else if !quiet_errors {
                 eprintln!("{} {}", ui::red("error:"), format_error(&e));
+                if let Some(h) = hint(&e) {
+                    eprintln!("{} {h}", ui::dim("hint:"));
+                }
             }
-            ExitCode::from(exit_code(&e))
+            ExitCode::from(code)
         }
     }
 }
@@ -269,6 +330,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Index(o)) => commands::index::run(o),
         Some(Command::Publish(o)) => commands::publish::run(&app, o).await,
         Some(Command::Init(o)) => commands::init::run(o),
+        Some(Command::Setup(o)) => commands::guide::setup(&mut app, o),
+        Some(Command::Guide) => commands::guide::guide(),
         Some(Command::Doctor(o)) => commands::doctor::run(&app, o).await,
         Some(Command::Auth(c)) => commands::auth::run(&app, c).await,
         Some(Command::Config(c)) => commands::config_cmd::run(&mut app, c),
@@ -292,6 +355,9 @@ fn format_error(e: &anyhow::Error) -> String {
 
 fn exit_code(e: &anyhow::Error) -> u8 {
     for cause in e.chain() {
+        if let Some(Reported(code)) = cause.downcast_ref::<Reported>() {
+            return *code;
+        }
         if cause.downcast_ref::<UsageError>().is_some() {
             return exit::USAGE;
         }

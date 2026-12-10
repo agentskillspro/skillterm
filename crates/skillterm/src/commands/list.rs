@@ -36,10 +36,6 @@ pub struct Opts {
     #[arg(long, value_enum, default_value_t = Format::Table)]
     pub format: Format,
 
-    /// Shorthand for --format json
-    #[arg(long)]
-    pub json: bool,
-
     /// Only this skills folder
     #[arg(long, value_name = "DIR")]
     pub skills_dir: Option<PathBuf>,
@@ -59,7 +55,11 @@ struct Row {
 }
 
 pub async fn run(app: &App, o: Opts) -> Result<()> {
-    let format = if o.json { Format::Json } else { o.format };
+    let format = if crate::ui::json() {
+        Format::Json
+    } else {
+        o.format
+    };
     let dirs = app.read_dirs(o.skills_dir.as_deref())?;
     let mut items = update::tracked(&dirs);
     if let Some(tag) = &o.tag {

@@ -1,15 +1,125 @@
 //! Where skills live.
 //!
-//! The default target is wherever your agent will actually load skills from:
-//! `~/.claude/skills` when Claude Code is set up, `~/.codex/skills` for Codex,
-//! otherwise `~/.skillterm/skills`. If several agents are installed, skillterm
-//! asks once (in a terminal) and remembers the answer in config.
+//! The default target is wherever the agent that will use the skill actually
+//! loads skills from:
+//!
+//! - **Run by an agent** (detected from its environment, or `--agent` /
+//!   `SKILLTERM_AGENT`): that agent's skills folder, e.g. `~/.agents/skills`
+//!   for Codex or `~/.claude/skills` for Claude Code. If a sandbox makes it
+//!   unwritable, the agent's project folder (`.agents/skills`,
+//!   `.claude/skills`) in the current repository is used instead.
+//! - **Run by a person**: `skills_dir` from config, else the folder of the
+//!   agent installed on this machine (asked once if there are several), else
+//!   `~/.skillterm/skills`.
+//!
+//! `--skills-dir` and `SKILLTERM_SKILLS_DIR` always win.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 
 use crate::config;
+
+/// A coding agent that reads Agent Skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Agent {
+    /// Claude Code (`~/.claude/skills`, `.claude/skills`).
+    #[value(alias = "claude-code")]
+    Claude,
+    /// Codex CLI (`~/.agents/skills`, `.agents/skills`).
+    Codex,
+    /// Gemini CLI.
+    #[value(alias = "gemini-cli")]
+    Gemini,
+    /// Cursor Agent.
+    #[value(alias = "cursor-agent")]
+    Cursor,
+    /// opencode.
+    Opencode,
+    /// Any agent that follows the Agent Skills folder convention.
+    #[value(alias = "generic")]
+    Agents,
+}
+
+impl Agent {
+    /// Display name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::Gemini => "Gemini CLI",
+            Agent::Cursor => "Cursor Agent",
+            Agent::Opencode => "opencode",
+            Agent::Agents => "Agent Skills",
+        }
+    }
+
+    /// The user-level skills folder this agent reads.
+    pub fn user_dir(self) -> Result<PathBuf> {
+        let home = config::user_home()?;
+        Ok(match self {
+            Agent::Claude => config::env("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".claude"))
+                .join("skills"),
+            // The cross-agent Agent Skills location, read by Codex and others.
+            _ => home.join(".agents").join("skills"),
+        })
+    }
+
+    /// The project-level skills folder, relative to the repository root.
+    pub fn project_subdir(self) -> &'static str {
+        match self {
+            Agent::Claude => ".claude/skills",
+            _ => ".agents/skills",
+        }
+    }
+}
+
+static AGENT_FLAG: OnceLock<Agent> = OnceLock::new();
+
+/// Record `--agent` (called once at startup).
+pub fn set_agent_flag(agent: Option<Agent>) {
+    if let Some(a) = agent {
+        let _ = AGENT_FLAG.set(a);
+    }
+}
+
+/// The agent skillterm is working for: `--agent`, `SKILLTERM_AGENT`, or the
+/// agent whose process is running skillterm. Markers are checked innermost
+/// first, because nested agents inherit their parent's environment.
+pub fn calling_agent() -> Option<Agent> {
+    if let Some(a) = AGENT_FLAG.get() {
+        return Some(*a);
+    }
+    if let Some(v) = config::env("SKILLTERM_AGENT") {
+        use clap::ValueEnum;
+        return Agent::from_str(&v, true).ok();
+    }
+    calling_agent_from(config::env)
+}
+
+fn calling_agent_from(var: impl Fn(&str) -> Option<String>) -> Option<Agent> {
+    let has = |k: &str| var(k).is_some();
+    if has("CODEX_THREAD_ID") || has("CODEX_TOOL_CALL_ID") || has("CODEX_SESSION_ID") {
+        return Some(Agent::Codex);
+    }
+    if has("GEMINI_CLI") {
+        return Some(Agent::Gemini);
+    }
+    if has("CURSOR_AGENT") {
+        return Some(Agent::Cursor);
+    }
+    if has("OPENCODE") {
+        return Some(Agent::Opencode);
+    }
+    if has("CLAUDECODE") || var("AI_AGENT").is_some_and(|v| v.starts_with("claude")) {
+        return Some(Agent::Claude);
+    }
+    // A generic marker some agents set: follow the shared convention.
+    var("AI_AGENT").map(|_| Agent::Agents)
+}
 
 /// A known agent skills directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +130,7 @@ pub struct AgentDir {
     pub path: PathBuf,
 }
 
-/// Agent skill directories whose agent home exists on this machine.
+/// Skills folders of the agents installed on this machine.
 pub fn agent_dirs() -> Vec<AgentDir> {
     let Ok(home) = config::user_home() else {
         return Vec::new();
@@ -41,7 +151,7 @@ pub fn agent_dirs() -> Vec<AgentDir> {
     if codex_home.is_dir() {
         out.push(AgentDir {
             agent: "Codex",
-            path: codex_home.join("skills"),
+            path: home.join(".agents").join("skills"),
         });
     }
     out
@@ -52,15 +162,27 @@ pub fn fallback_dir() -> Result<PathBuf> {
     Ok(config::home_dir()?.join("skills"))
 }
 
-/// The project skills directory: `<git root or cwd>/.claude/skills`.
-pub fn project_dir() -> Result<PathBuf> {
+/// The repository root (nearest `.git` upwards) or the current directory.
+fn project_root() -> Result<PathBuf> {
     let cwd = std::env::current_dir().context("reading the current directory")?;
-    let root = cwd
+    Ok(cwd
         .ancestors()
         .find(|d| d.join(".git").exists())
         .unwrap_or(&cwd)
-        .to_path_buf();
-    Ok(root.join(".claude").join("skills"))
+        .to_path_buf())
+}
+
+/// The project skills folder for `agent` (default: the calling agent, else
+/// Claude Code's `.claude/skills`).
+pub fn project_dir(agent: Option<Agent>) -> Result<PathBuf> {
+    let agent = agent.or_else(calling_agent).unwrap_or(Agent::Claude);
+    Ok(project_root()?.join(agent.project_subdir()))
+}
+
+/// True when skills can be written to `dir` (creating it if needed). Agent
+/// sandboxes often allow writes only inside the workspace.
+pub fn writable(dir: &Path) -> bool {
+    std::fs::create_dir_all(dir).is_ok() && tempfile::tempfile_in(dir).is_ok()
 }
 
 /// How the target directory was chosen, for `doctor` and the quickstart.
@@ -72,6 +194,8 @@ pub enum Choice {
     Env,
     /// `skills_dir` in config.
     Config,
+    /// Run by an agent: its skills folder.
+    Calling(Agent),
     /// The only agent directory present.
     Agent(&'static str),
     /// Several agents present and no choice made yet; the first is used.
@@ -87,6 +211,11 @@ pub fn resolve_target(flag: Option<&Path>, cfg: &config::Config) -> Result<(Path
     }
     if let Some(p) = config::env("SKILLTERM_SKILLS_DIR") {
         return Ok((config::expand(&p), Choice::Env));
+    }
+    // An agent running skillterm needs skills where *it* reads them, even if a
+    // person configured a different folder for their own use.
+    if let Some(agent) = calling_agent() {
+        return Ok((agent.user_dir()?, Choice::Calling(agent)));
     }
     if let Some(p) = &cfg.skills_dir {
         return Ok((config::expand(p), Choice::Config));
@@ -104,11 +233,21 @@ pub fn resolve_target(flag: Option<&Path>, cfg: &config::Config) -> Result<(Path
 pub fn read_dirs(target: &Path) -> Vec<PathBuf> {
     let mut out = vec![target.to_path_buf()];
     let mut extra: Vec<PathBuf> = agent_dirs().into_iter().map(|a| a.path).collect();
+    if let Ok(home) = config::user_home() {
+        // Codex also reads its legacy folder.
+        extra.push(
+            config::env("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".codex"))
+                .join("skills"),
+        );
+    }
     if let Ok(f) = fallback_dir() {
         extra.push(f);
     }
-    if let Ok(p) = project_dir() {
-        extra.push(p);
+    if let Ok(root) = project_root() {
+        extra.push(root.join(".claude/skills"));
+        extra.push(root.join(".agents/skills"));
     }
     for d in extra {
         if d.is_dir() && !out.iter().any(|o| same_dir(o, &d)) {
@@ -190,6 +329,38 @@ mod tests {
             assert!(skill_name_problems(&slugify(n)).is_empty(), "{n}");
         }
         assert!(!skill_name_problems("foo_bar").is_empty());
+    }
+
+    #[test]
+    fn detects_the_innermost_agent() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(calling_agent_from(env(&[])), None);
+        assert_eq!(
+            calling_agent_from(env(&[("CLAUDECODE", "1")])),
+            Some(Agent::Claude)
+        );
+        assert_eq!(
+            calling_agent_from(env(&[("AI_AGENT", "claude-code_2-1-292_agent")])),
+            Some(Agent::Claude)
+        );
+        // Codex launched from Claude Code inherits Claude's variables.
+        assert_eq!(
+            calling_agent_from(env(&[("CLAUDECODE", "1"), ("CODEX_THREAD_ID", "t")])),
+            Some(Agent::Codex)
+        );
+        assert_eq!(
+            calling_agent_from(env(&[("AI_AGENT", "other")])),
+            Some(Agent::Agents)
+        );
+        assert_eq!(Agent::Codex.project_subdir(), ".agents/skills");
+        assert_eq!(Agent::Claude.project_subdir(), ".claude/skills");
     }
 
     #[test]

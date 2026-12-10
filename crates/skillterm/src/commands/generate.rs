@@ -114,7 +114,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
     } else {
         let dir = app.target_dir(o.skills_dir.as_deref(), o.project, true)?;
         let dest = paths::skill_dir(&dir, &name)?;
-        if dest.exists() && !o.force {
+        if dest.exists() && !o.force && app.staged_for.is_none() {
             bail!(
                 "a skill named '{name}' already exists at {}. Use --force to regenerate it, or --name to pick another name",
                 paths::display(&dest)
@@ -237,6 +237,14 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
     let (files, completion) = result?;
 
     if o.dry_run {
+        if ui::json() {
+            ui::print_json(&serde_json::json!({
+                "dry_run": true,
+                "name": name,
+                "files": files.iter().map(|f| serde_json::json!({"path": f.path, "content": f.content})).collect::<Vec<_>>(),
+            }));
+            return Ok(());
+        }
         for f in &files {
             println!("=== {} ===\n{}\n", f.path, f.content.trim_end());
         }
@@ -261,9 +269,38 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         sha256: None,
         signed: false,
     };
-    let dest = installed::install(staging.path(), &target, &name, Some(&origin), o.force)?;
+    let dest = installed::install(
+        staging.path(),
+        &target,
+        &name,
+        Some(&origin),
+        o.force || app.staged_for.is_some(),
+    )?;
+    if app.staged_for.is_some() {
+        return super::install::report_staged(
+            app,
+            &name,
+            &dest,
+            serde_json::json!({"cost_usd": completion.cost_usd, "provider": backend.id()}),
+        );
+    }
 
     let lines: usize = files.iter().map(|f| f.content.lines().count()).sum();
+    if ui::json() {
+        ui::print_json(&serde_json::json!({
+            "created": name,
+            "path": dest.display().to_string(),
+            "files": files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+            "lines": lines,
+            "sources": gathered.sections.iter().map(|s| s.source.as_str()).collect::<Vec<_>>(),
+            "tool_version": gathered.version,
+            "provider": backend.id(),
+            "model": completion.model.as_deref().or(model_label.as_deref()),
+            "cost_usd": completion.cost_usd,
+            "loaded_by": super::install::loaded_by(&dest),
+        }));
+        return Ok(());
+    }
     println!(
         "{} Created {} {}",
         ui::green("✓"),
@@ -302,7 +339,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         );
         if !is_agent_dir(&target) {
             println!(
-                "  {} {} isn't an agent skills folder; pass --skills-dir ~/.claude/skills or set it with `skillterm config set skills_dir ...`",
+                "  {} {} isn't an agent skills folder; pass --agent claude|codex, --skills-dir <folder>, or set it with `skillterm config set skills_dir ...`",
                 ui::yellow("note:"),
                 paths::display(&target)
             );
@@ -312,7 +349,10 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
 }
 
 fn is_agent_dir(dir: &Path) -> bool {
-    paths::agent_dirs().iter().any(|a| a.path == dir) || dir.ends_with(".claude/skills")
+    paths::agent_dirs().iter().any(|a| a.path == dir)
+        || dir.ends_with(".claude/skills")
+        || dir.ends_with(".agents/skills")
+        || dir.ends_with(".codex/skills")
 }
 
 fn bootstrap_dir(flag: Option<&Path>) -> Result<Option<PathBuf>> {

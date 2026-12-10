@@ -54,7 +54,16 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             _ => installed::install_name(&skill, None),
         },
     };
-    let dest = installed::install(&staged.root, &target, &name, Some(&staged.origin), o.force)?;
+    let force = o.force || app.staged_for.is_some();
+    let dest = installed::install(&staged.root, &target, &name, Some(&staged.origin), force)?;
+    if app.staged_for.is_some() {
+        return report_staged(
+            app,
+            &name,
+            &dest,
+            serde_json::json!({"version": staged.origin.version, "source": o.source}),
+        );
+    }
 
     let mut trust = Vec::new();
     if staged.origin.signed {
@@ -74,6 +83,20 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             .unwrap_or_else(|| staged.origin.location.clone()),
         _ => o.source.clone(),
     };
+    if ui::json() {
+        ui::print_json(&serde_json::json!({
+            "installed": name,
+            "path": dest.display().to_string(),
+            "version": staged.origin.version,
+            "source": from,
+            "kind": staged.origin.kind,
+            "sha256_verified": staged.origin.sha256.is_some() && matches!(staged.origin.kind.as_str(), "index" | "pro"),
+            "signature_verified": staged.origin.signed,
+            "description": skill.metadata.description.trim(),
+            "loaded_by": loaded_by(&dest),
+        }));
+        return Ok(());
+    }
     println!(
         "{} Installed {}{} from {} → {}",
         ui::green("✓"),
@@ -215,4 +238,84 @@ async fn fetch_from_registries(
             searched
         }
     ))
+}
+
+/// Which agents read skills from the folder containing `skill_dir`, so callers
+/// (people and agents) know the skill will actually be picked up.
+pub fn loaded_by(skill_dir: &std::path::Path) -> Vec<&'static str> {
+    let Some(folder) = skill_dir.parent() else {
+        return Vec::new();
+    };
+    let s = folder.to_string_lossy().replace('\\', "/");
+    let mut out = Vec::new();
+    if s.ends_with(".claude/skills") {
+        out.push("Claude Code");
+    }
+    if s.ends_with(".agents/skills") {
+        out.extend(["Codex", "agents that follow the Agent Skills convention"]);
+    }
+    if s.ends_with(".codex/skills") {
+        out.push("Codex");
+    }
+    out
+}
+
+/// Report a skill that was staged because the agent's folders are read-only
+/// in this sandbox, and exit 5 so callers notice. `extra` adds fields to the
+/// JSON result (e.g. generate's cost).
+pub fn report_staged(
+    app: &App,
+    name: &str,
+    staged_path: &std::path::Path,
+    mut extra: serde_json::Value,
+) -> Result<()> {
+    let Some(st) = &app.staged_for else {
+        return Ok(());
+    };
+    let finish = format!(
+        "skillterm install {} --agent {}",
+        staged_path.display(),
+        match st.agent {
+            crate::paths::Agent::Claude => "claude",
+            crate::paths::Agent::Codex => "codex",
+            crate::paths::Agent::Gemini => "gemini",
+            crate::paths::Agent::Cursor => "cursor",
+            crate::paths::Agent::Opencode => "opencode",
+            crate::paths::Agent::Agents => "agents",
+        }
+    );
+    let reason = format!(
+        "{}'s skills folders ({} and this project's {}) are read-only in this sandbox",
+        st.agent.name(),
+        paths::display(&st.intended),
+        st.agent.project_subdir()
+    );
+    if ui::json() {
+        let mut v = serde_json::json!({
+            "installed": false,
+            "staged": true,
+            "name": name,
+            "path": staged_path.display().to_string(),
+            "intended_path": st.intended.join(name).display().to_string(),
+            "agent": st.agent.name(),
+            "reason": reason,
+            "use_now": staged_path.join("SKILL.md").display().to_string(),
+            "finish_with": finish,
+        });
+        if let (Some(obj), Some(more)) = (v.as_object_mut(), extra.as_object_mut()) {
+            obj.append(more);
+        }
+        ui::print_json(&v);
+    } else {
+        ui::warn(format!("{name} is staged, not installed: {reason}."));
+        println!(
+            "  Use it now:   read {}",
+            paths::display(&staged_path.join("SKILL.md"))
+        );
+        println!(
+            "  Finish with:  {}  (outside the sandbox, or with approval)",
+            ui::cmd(&finish)
+        );
+    }
+    Err(crate::Reported(crate::exit::NEEDS_PERMISSION).into())
 }

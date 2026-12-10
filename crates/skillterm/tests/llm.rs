@@ -315,3 +315,47 @@ fn custom_command_provider() {
         .success()
         .stdout("ls -la");
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxed_generate_pays_once_and_stages() {
+    use std::os::unix::fs::PermissionsExt;
+    let llm = anthropic(&generated_output("widget")).await;
+    let docs = docs_page().await;
+    let env = Env::new()
+        .with("ANTHROPIC_API_KEY", "sk-test")
+        .with("ANTHROPIC_BASE_URL", llm.uri())
+        .with("CODEX_THREAD_ID", "t1");
+    let tmp = env.home().join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    for d in [env.home().join(".agents"), repo.path().join(".agents")] {
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    let out = env
+        .cmd_in(repo.path())
+        .env("TMPDIR", &tmp)
+        .args(["generate", "widget", "--json", "--from-url"])
+        .arg(format!("{}/docs", docs.uri()))
+        .output()
+        .unwrap();
+    for d in [env.home().join(".agents"), repo.path().join(".agents")] {
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(
+        out.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["staged"], true);
+    assert!(std::path::Path::new(v["use_now"].as_str().unwrap()).is_file());
+    assert_eq!(
+        llm.received_requests().await.unwrap().len(),
+        1,
+        "the model is called once"
+    );
+}

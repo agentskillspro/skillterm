@@ -75,6 +75,32 @@ pub fn run(app: &mut App, cmd: Cmd) -> Result<()> {
 }
 
 fn show(app: &App) -> Result<()> {
+    if crate::ui::json() {
+        let (dir, choice) = paths::resolve_target(None, &app.cfg)?;
+        let provider = match crate::llm::requested(app.provider.as_deref(), &app.cfg)? {
+            Some(p) => Some(p.to_string()),
+            None => {
+                skillterm_agent::detect(&crate::llm::overrides(&app.cfg)).map(|d| d.id.to_string())
+            }
+        };
+        crate::ui::print_json(&serde_json::json!({
+            "config_path": app.cfg_path.display().to_string(),
+            "config_exists": app.cfg_path.exists(),
+            "skills_dir": dir.display().to_string(),
+            "skills_dir_reason": describe_choice(&choice),
+            "calling_agent": paths::calling_agent().map(|a| a.name()),
+            "provider": provider,
+            "models": {
+                "generate": crate::llm::model_for(None, skillterm_agent::Purpose::Generate, &app.cfg),
+                "assist": crate::llm::model_for(None, skillterm_agent::Purpose::Assist, &app.cfg),
+            },
+            "require_signatures": app.cfg.require_signatures(),
+            "registries": app.cfg.effective_registries().iter().map(|r| serde_json::json!({
+                "name": r.name, "kind": format!("{:?}", r.kind).to_lowercase(), "url": r.url,
+            })).collect::<Vec<_>>(),
+        }));
+        return Ok(());
+    }
     let exists = app.cfg_path.exists();
     println!(
         "{} {}{}",
@@ -158,6 +184,7 @@ pub fn describe_choice(c: &paths::Choice) -> String {
         paths::Choice::Env => "from SKILLTERM_SKILLS_DIR".into(),
         paths::Choice::Config => "from config".into(),
         paths::Choice::Agent(a) => format!("{a} detected"),
+        paths::Choice::Calling(a) => format!("running inside {}", a.name()),
         paths::Choice::Ambiguous(all) => format!(
             "{} agents detected; you'll be asked once (or set skills_dir)",
             all.len()

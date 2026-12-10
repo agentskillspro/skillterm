@@ -15,6 +15,13 @@ friends use your tools correctly the first time.
 
 ### Added
 
+- Agent-ready by default: skillterm detects the coding agent running it (Codex, Claude Code, Gemini CLI, Cursor Agent, opencode) and installs skills where that agent reads them, falling back to the project folder inside sandboxes; `--agent` and `SKILLTERM_AGENT` override.
+- `--json` on every command, including structured errors with exit codes and hints (`SKILLTERM_JSON=1` too).
+- `skillterm setup` installs a bundled skill that teaches your agents to use skillterm; `skillterm guide` prints it.
+- When a sandbox protects every skills folder (Codex keeps `.agents/` read-only), `install`, `generate` and `setup` stage the skill in a temp folder and exit 5 with `use_now` and `finish_with`, so a paid `generate` is never lost or repeated.
+- Plain progress lines instead of spinners when not attached to a terminal.
+- An unreachable registry is reported as skipped rather than as a raw DNS error when other registries answered.
+
 - **Bring your own LLM, no extra account.** Standalone support for API keys
   (Anthropic, OpenAI, Gemini, OpenRouter, Groq, Ollama) and for agent CLIs you
   already use, run headless (Claude Code, Codex, Gemini CLI, Cursor Agent,

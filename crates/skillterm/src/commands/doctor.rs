@@ -12,10 +12,6 @@ use crate::{auth, config, llm, paths, ui};
 
 #[derive(Args)]
 pub struct Opts {
-    /// Output JSON
-    #[arg(long)]
-    pub json: bool,
-
     /// Skip network checks
     #[arg(long)]
     pub offline: bool,
@@ -114,7 +110,7 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
         ));
     }
 
-    if o.json {
+    if crate::ui::json() {
         let v = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "config": { "path": app.cfg_path.display().to_string(), "exists": app.cfg_path.exists() },

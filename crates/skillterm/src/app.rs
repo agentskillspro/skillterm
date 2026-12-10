@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use skillterm_registry::index::IndexClient;
 use skillterm_registry::pro::ProClient;
 
@@ -41,6 +41,18 @@ pub struct App {
     pub cfg_path: PathBuf,
     /// `--provider`.
     pub provider: Option<String>,
+    /// Set by [`App::target_dir`] when the agent's skills folders can't be
+    /// written (sandbox) and the skill is staged in a temp folder instead.
+    pub staged_for: Option<StagedFor>,
+}
+
+/// Where a staged skill should have gone.
+#[derive(Debug, Clone)]
+pub struct StagedFor {
+    /// The agent that should load it.
+    pub agent: paths::Agent,
+    /// The folder it belongs in.
+    pub intended: PathBuf,
 }
 
 impl App {
@@ -55,6 +67,7 @@ impl App {
             cfg,
             cfg_path,
             provider,
+            staged_for: None,
         })
     }
 
@@ -68,9 +81,34 @@ impl App {
         for_write: bool,
     ) -> Result<PathBuf> {
         if project {
-            return paths::project_dir();
+            let dir = paths::project_dir(None)?;
+            if for_write
+                && let Some(agent) = paths::calling_agent()
+                && !paths::writable(&dir)
+            {
+                return self.stage(agent, dir);
+            }
+            return Ok(dir);
         }
         let (dir, choice) = paths::resolve_target(flag, &self.cfg)?;
+        // Inside an agent sandbox the user folder may be read-only: use the
+        // agent's project folder if the sandbox allows that, else stage.
+        if for_write
+            && let Choice::Calling(agent) = &choice
+            && !paths::writable(&dir)
+        {
+            let project = paths::project_dir(Some(*agent))?;
+            if paths::writable(&project) {
+                ui::note(format!(
+                    "{} {} isn't writable here (sandbox?); using this project's {} instead",
+                    ui::dim("•"),
+                    paths::display(&dir),
+                    agent.project_subdir()
+                ));
+                return Ok(project);
+            }
+            return self.stage(*agent, dir);
+        }
         if let (true, Choice::Ambiguous(agents)) = (for_write, &choice)
             && ui::interactive()
         {
@@ -92,6 +130,26 @@ impl App {
             }
             return Ok(chosen);
         }
+        Ok(dir)
+    }
+
+    /// Neither the agent's user folder nor its project folder is writable (Codex
+    /// sandboxes protect both): put the skill in a temp folder the sandbox
+    /// allows and remember where it should go, so the command can say how to
+    /// finish once someone approves writing outside the sandbox.
+    fn stage(&mut self, agent: paths::Agent, intended: PathBuf) -> Result<PathBuf> {
+        let dir = std::env::temp_dir()
+            .join("skillterm-staged")
+            .join(agent.name().to_lowercase().replace(' ', "-"));
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("creating {}", paths::display(&dir)))?;
+        ui::note(format!(
+            "{} {}'s skills folders aren't writable from this sandbox; staging in {}",
+            ui::dim("•"),
+            agent.name(),
+            paths::display(&dir)
+        ));
+        self.staged_for = Some(StagedFor { agent, intended });
         Ok(dir)
     }
 

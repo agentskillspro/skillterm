@@ -94,6 +94,21 @@ skillterm list --outdated
 skillterm update --all
 ```
 
+## Let your agent use it
+
+```bash
+skillterm setup
+```
+
+That installs a small skillterm skill for each coding agent on your machine (Claude Code, Codex). From then on, when your agent meets a CLI it doesn't know, it checks for a skill, installs one, or writes one from the tool's own docs, without you asking.
+
+skillterm is built to be driven by agents:
+
+- **It knows who's calling.** Run from Codex, skills go to `~/.agents/skills`; from Claude Code, to `~/.claude/skills`. Inside a sandbox that can't write there, it uses the repo's project folder; if the sandbox protects that too (Codex does), it stages the skill, so the agent can use it right away, and returns the exact command to finish installing it once approved.
+- **`--json` on every command**, including errors (`{"error": {"message", "exit_code", "hint"}}`), with stable exit codes.
+- **Never prompts** outside a terminal, and long steps print plain progress lines instead of spinners.
+- **`skillterm guide`** gives an agent the whole tool in one page.
+
 ## Commands
 
 | Command | What you get |
@@ -107,13 +122,14 @@ skillterm update --all
 | `skillterm remove <name>` | Clean removal |
 | `skillterm assist "<text>"` | One shell command for what you describe (bound to Ctrl+G) |
 | `skillterm init <shell>` | Ctrl+G and skill-powered Tab completion |
+| `skillterm setup` | Your coding agents learn to use skillterm themselves |
 | `skillterm doctor` | A checkup of your LLM, skills folders, registries and shell |
 | `skillterm config show\|set\|get` | Pin a provider, model or skills folder |
 | `skillterm index [dir]` | A private team registry from a folder of skills |
 | `skillterm publish` | Share a skill with the community registry or AgentSkillsPro |
 | `skillterm auth login` | Optional: paid skills and publishing on AgentSkillsPro |
 
-Exit codes are script-friendly: `0` success, `1` error, `2` usage, `3` network, `4` login, API key or payment needed.
+Exit codes are script-friendly: `0` success, `1` error, `2` usage, `3` network, `4` login, API key or payment needed, `5` staged but not installed because an agent sandbox protects the skills folder.
 
 ## Install
 

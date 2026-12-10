@@ -25,12 +25,8 @@ pub struct Opts {
     pub raw: bool,
 
     /// Print only the skill's folder path
-    #[arg(long, conflicts_with_all = ["raw", "json"])]
+    #[arg(long, conflicts_with = "raw")]
     pub path: bool,
-
-    /// Output JSON
-    #[arg(long)]
-    pub json: bool,
 
     /// Only this skills folder
     #[arg(long, value_name = "DIR")]
@@ -49,13 +45,13 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
         println!("{}", skill.path.display());
         return Ok(());
     }
-    if o.raw && !o.json {
+    if o.raw && !crate::ui::json() {
         print!("{}", std::fs::read_to_string(&skill_md)?);
         return Ok(());
     }
     let record = installed::read_record(&skill.path);
     let problems: Vec<String> = skill.metadata.validate();
-    if o.json {
+    if crate::ui::json() {
         let mut v = json!({
             "name": skill.dir_name(),
             "description": skill.metadata.description,
@@ -146,7 +142,7 @@ async fn show_registry(app: &App, o: &Opts) -> Result<()> {
             Registry::Index(client) => match client.load().await {
                 Ok(loaded) => {
                     if let Some(e) = loaded.index.get(&o.name) {
-                        if o.json {
+                        if crate::ui::json() {
                             let mut v = serde_json::to_value(e)?;
                             v["registry"] = json!(client.name());
                             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -194,7 +190,7 @@ async fn show_registry(app: &App, o: &Opts) -> Result<()> {
             Registry::Pro { name, client } => match client.get_skill(&o.name).await {
                 Ok(row) => {
                     let evals = client.evals(&row.slug).await.ok();
-                    if o.json {
+                    if crate::ui::json() {
                         let mut v = serde_json::to_value(&row)?;
                         v["registry"] = json!(name);
                         v["price"] = json!(row.price_display());

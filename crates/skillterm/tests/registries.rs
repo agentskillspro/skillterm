@@ -39,7 +39,12 @@ fn community_index_search_install_update() {
         .assert()
         .success()
         .stdout(predicate::str::contains("jq").and(predicate::str::contains("community")))
-        .stdout(predicate::str::contains("skillterm install jq"));
+        .stdout(predicate::str::contains("skillterm install jq"))
+        // The pro registry is unreachable here: a calm note, not a DNS error.
+        .stderr(predicate::str::contains(
+            "pro registry skipped (unreachable); results are from the other registries",
+        ))
+        .stderr(predicate::str::contains("could not reach").not());
     env.cmd()
         .args(["show", "jq", "--registry"])
         .assert()

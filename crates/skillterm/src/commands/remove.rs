@@ -39,6 +39,12 @@ pub fn run(app: &App, o: Opts) -> Result<()> {
         skill.size_display(),
         paths::display(&skill.path)
     );
+    if o.dry_run && crate::ui::json() {
+        crate::ui::print_json(&serde_json::json!({
+            "dry_run": true, "would_remove": skill.dir_name(), "path": skill.path.display().to_string(), "files": files,
+        }));
+        return Ok(());
+    }
     if o.dry_run {
         println!("Would remove {summary}:");
         for f in &files {
@@ -57,6 +63,12 @@ pub fn run(app: &App, o: Opts) -> Result<()> {
     }
     std::fs::remove_dir_all(&skill.path)
         .with_context(|| format!("removing {}", paths::display(&skill.path)))?;
+    if ui::json() {
+        ui::print_json(
+            &serde_json::json!({"removed": skill.dir_name(), "path": skill.path.display().to_string()}),
+        );
+        return Ok(());
+    }
     println!("{} Removed {}", ui::green("✓"), skill.dir_name());
     Ok(())
 }

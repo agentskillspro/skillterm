@@ -36,6 +36,18 @@ pub async fn run(app: &App, cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Status => {
+            if ui::json() {
+                let env_token = crate::config::env("SKILLTERM_TOKEN").is_some();
+                let creds = auth::load();
+                ui::print_json(&serde_json::json!({
+                    "logged_in": env_token || creds.is_some(),
+                    "source": if env_token { Some("SKILLTERM_TOKEN") } else if creds.is_some() { Some("credentials file") } else { None },
+                    "api_url": creds.as_ref().map(|c| c.api_url.clone()),
+                    "workspace_id": creds.as_ref().and_then(|c| c.workspace_id.clone()),
+                    "required_for": ["paid skills", "publish"],
+                }));
+                return Ok(());
+            }
             if crate::config::env("SKILLTERM_TOKEN").is_some() {
                 println!(
                     "{} Using SKILLTERM_TOKEN from the environment.",

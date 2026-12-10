@@ -268,21 +268,28 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
     let mut failed = 0;
     let mut unchecked = 0;
     let mut kept_edits = Vec::new();
+    // One entry per skill that needed attention, for --json.
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    let json = ui::json();
     for (t, status) in items.iter().zip(&statuses) {
         let name = t.skill.dir_name();
         let wants = match status {
             Status::Outdated(_) => true,
             Status::Unversioned => o.name.is_some(),
             Status::Local if o.name.is_some() => {
-                println!(
-                    "{} {name} was made locally; regenerate it with {}",
-                    ui::dim("•"),
-                    ui::cmd(&format!("skillterm generate {name} --force"))
-                );
+                results.push(serde_json::json!({"name": name, "action": "none", "reason": "made locally; regenerate with `skillterm generate --force`"}));
+                if !json {
+                    println!(
+                        "{} {name} was made locally; regenerate it with {}",
+                        ui::dim("•"),
+                        ui::cmd(&format!("skillterm generate {name} --force"))
+                    );
+                }
                 false
             }
             Status::Unknown(e) => {
                 ui::warn(format!("{name}: couldn't check for updates: {e}"));
+                results.push(serde_json::json!({"name": name, "action": "unchecked", "error": e}));
                 unchecked += 1;
                 false
             }
@@ -300,11 +307,15 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
                 "{name} has local changes ({}); not updating. Re-run with --force to replace them",
                 edits.join(", ")
             ));
+            results.push(serde_json::json!({"name": name, "action": "kept_local_changes", "changed_files": edits}));
             kept_edits.push(name);
             continue;
         }
         if o.dry_run {
-            println!("{} would update {name} ({})", ui::dim("•"), status.label());
+            results.push(serde_json::json!({"name": name, "action": "would_update", "status": status.label()}));
+            if !json {
+                println!("{} would update {name} ({})", ui::dim("•"), status.label());
+            }
             continue;
         }
         let dir = t.skill.path.parent().map(PathBuf::from).unwrap_or_default();
@@ -314,25 +325,50 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             Ok(staged) => {
                 installed::install(&staged.root, &dir, &name, Some(&staged.origin), true)?;
                 updated += 1;
-                println!(
-                    "{} Updated {name}{} in {}",
-                    ui::green("✓"),
-                    staged
-                        .origin
-                        .version
-                        .as_deref()
-                        .map(|v| format!(" to {v}"))
-                        .unwrap_or_default(),
-                    paths::display(&dir)
-                );
+                results.push(serde_json::json!({"name": name, "action": "updated", "version": staged.origin.version, "path": dir.join(&name).display().to_string()}));
+                if !json {
+                    println!(
+                        "{} Updated {name}{} in {}",
+                        ui::green("✓"),
+                        staged
+                            .origin
+                            .version
+                            .as_deref()
+                            .map(|v| format!(" to {v}"))
+                            .unwrap_or_default(),
+                        paths::display(&dir)
+                    );
+                }
             }
             Err(e) => {
                 failed += 1;
+                results.push(serde_json::json!({"name": name, "action": "failed", "error": format!("{e:#}")}));
                 ui::warn(format!("{name}: {e:#}"));
             }
         }
     }
-    if updated == 0 && failed == 0 && unchecked == 0 && kept_edits.is_empty() && !o.dry_run {
+    let up_to_date =
+        updated == 0 && failed == 0 && unchecked == 0 && kept_edits.is_empty() && !o.dry_run;
+    if json {
+        ui::print_json(&serde_json::json!({
+            "up_to_date": up_to_date,
+            "updated": updated,
+            "results": results,
+        }));
+        let code = if failed > 0 || !kept_edits.is_empty() {
+            crate::exit::ERROR
+        } else if unchecked > 0 {
+            crate::exit::NETWORK
+        } else {
+            crate::exit::OK
+        };
+        return if code == crate::exit::OK {
+            Ok(())
+        } else {
+            Err(crate::Reported(code).into())
+        };
+    }
+    if up_to_date {
         println!("{} Everything is up to date.", ui::green("✓"));
     }
     if failed > 0 {

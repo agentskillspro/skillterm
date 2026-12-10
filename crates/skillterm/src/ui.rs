@@ -10,6 +10,25 @@ use std::time::Duration;
 
 static COLOR: AtomicBool = AtomicBool::new(false);
 static QUIET: AtomicBool = AtomicBool::new(false);
+static JSON: AtomicBool = AtomicBool::new(false);
+
+/// Turn on machine-readable output (`--json` or `SKILLTERM_JSON=1`).
+pub fn set_json(on: bool) {
+    JSON.store(on, Ordering::Relaxed);
+}
+
+/// True when results should be printed as JSON.
+pub fn json() -> bool {
+    JSON.load(Ordering::Relaxed)
+}
+
+/// Print `value` as pretty JSON on stdout.
+pub fn print_json(value: &serde_json::Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).unwrap_or_default()
+    );
+}
 
 /// Initialise output settings once at startup.
 pub fn init(no_color: bool, quiet: bool) {
@@ -93,7 +112,13 @@ pub struct Spinner(Option<indicatif::ProgressBar>);
 impl Spinner {
     /// Start a spinner with `msg`.
     pub fn start(msg: impl Into<String>) -> Self {
-        if quiet() || !std::io::stderr().is_terminal() {
+        if quiet() {
+            return Self(None);
+        }
+        if !std::io::stderr().is_terminal() {
+            // Agents and logs get one plain progress line per step, so a long
+            // step (generate takes minutes) never looks like a hang.
+            eprintln!("{}…", msg.into());
             return Self(None);
         }
         let pb = indicatif::ProgressBar::new_spinner();
@@ -109,8 +134,10 @@ impl Spinner {
 
     /// Update the message.
     pub fn set(&self, msg: impl Into<String>) {
-        if let Some(pb) = &self.0 {
-            pb.set_message(msg.into());
+        match &self.0 {
+            Some(pb) => pb.set_message(msg.into()),
+            None if !quiet() => eprintln!("{}…", msg.into()),
+            None => {}
         }
     }
 

@@ -78,6 +78,14 @@ pub fn run(o: Opts) -> Result<()> {
     bytes.push(b'\n');
     std::fs::write(&out, bytes)?;
     let abs = std::fs::canonicalize(&out).unwrap_or(out.clone());
+    if ui::json() {
+        ui::print_json(&serde_json::json!({
+            "index": abs.display().to_string(),
+            "registry": index.name,
+            "skills": index.skills.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+        }));
+        return Ok(());
+    }
     println!(
         "{} Wrote {} with {} skill(s)",
         ui::green("✓"),
