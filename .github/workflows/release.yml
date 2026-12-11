@@ -97,6 +97,51 @@ jobs:
             echo "msrv=$msrv"
           } >> "$GITHUB_OUTPUT"
           echo "### skillterm v$version ($GITHUB_SHA): publish: $publish, prerelease: $prerelease" >> "$GITHUB_STEP_SUMMARY"
+      # Before anything is built: the credentials a publish needs are set and,
+      # where a registry can tell us cheaply, accepted. Otherwise a missing or
+      # expired token surfaces only after GitHub and crates.io have published.
+      # A dry run reports the same problems as warnings.
+      - name: Check publishing credentials
+        env:
+          PUBLISH: ${{ steps.meta.outputs.publish }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -uo pipefail
+          level=warning
+          [ "$PUBLISH" = true ] && level=error
+          problems=0
+          problem() { echo "::$level::$1"; echo "- $1" >> "$GITHUB_STEP_SUMMARY"; problems=$((problems + 1)); }
+          set_or_report() { [ -n "${!1:-}" ] || { problem "secret $1 is not set ($2)"; return 1; }; }
+
+          set_or_report CARGO_REGISTRY_TOKEN "crates.io"
+          if set_or_report NPM_TOKEN "npm"; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
+            if user="$(NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc" npm whoami 2>/dev/null)"; then
+              echo "npm token belongs to $user"
+            else
+              problem "npm rejected NPM_TOKEN (npm whoami failed)"
+            fi
+            rm -f "$RUNNER_TEMP/.npmrc"
+          fi
+          if [ "$PRERELEASE" != true ]; then
+            set_or_report RUBYGEMS_API_KEY "RubyGems"
+            if set_or_report HOMEBREW_TAP_TOKEN "Homebrew tap"; then
+              git ls-remote "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/agentskillspro/homebrew-tap.git" HEAD >/dev/null 2>&1 \
+                || problem "HOMEBREW_TAP_TOKEN can't read agentskillspro/homebrew-tap"
+            fi
+          fi
+          # PyPI uses trusted publishing, which can only be checked by publishing:
+          # pypi.org must list this repo, release.yml and environment `pypi`.
+          if [ "$problems" = 0 ]; then
+            echo "Publishing credentials: OK" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::Fix the publishing credentials above (see RELEASING.md, One-time setup); nothing was published."
+            exit 1
+          fi
 
   # ---------------------------------------------------------------------------
   # 2. Build and validate (nothing public happens here)

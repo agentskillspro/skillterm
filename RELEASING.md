@@ -67,6 +67,12 @@ Repository secrets (Settings > Secrets and variables > Actions):
 | `RUBYGEMS_API_KEY` | RubyGems | RubyGems API key with the "Push rubygem" scope. Exposed to `gem push` as `GEM_HOST_API_KEY`. |
 | `HOMEBREW_TAP_TOKEN` | Homebrew | Fine-grained GitHub token with Contents: read and write on `agentskillspro/homebrew-tap` only. |
 
+The release workflow checks these before building anything: on a tag, a
+missing secret, an npm token that `npm whoami` rejects or a tap token that
+can't read `agentskillspro/homebrew-tap` stops the release before anything
+is published. A dry run lists the same problems as warnings in its summary,
+so run one after setting the secrets.
+
 PyPI needs no secret. On pypi.org, add a trusted publisher for project
 `skillterm`: owner `agentskillspro`, repository `skillterm`, workflow
 `release.yml`, environment `pypi`. For the very first upload, create it as a
