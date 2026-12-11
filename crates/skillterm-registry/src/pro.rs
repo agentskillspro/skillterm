@@ -540,6 +540,14 @@ impl ProClient {
             .map_err(|e| RegistryError::network(&url, e))?;
         match resp.status().as_u16() {
             200..=299 | 409 => {}
+            // Logged in (the token was accepted), but the plan doesn't allow it.
+            403 => {
+                return Err(RegistryError::Unauthorized(if listing.private {
+                    "private listings are part of the AgentSkillsPro Enterprise plan; publish without --private, or ask your workspace admin".into()
+                } else {
+                    "your AgentSkillsPro plan doesn't include publishing".into()
+                }));
+            }
             402 => {
                 return Err(RegistryError::Unauthorized(
                     "paid listings need a connected payout account; set one up in the AgentSkillsPro console".into(),
@@ -560,9 +568,27 @@ impl ProClient {
             #[serde(default)]
             max_bytes: Option<usize>,
         }
+        // Name the version on both bundle calls, so a new release gets its own
+        // bundle instead of replacing the current one. Servers that predate
+        // this ignore the body.
+        let version = json!({ "version": listing.version });
         let slug = encode(&listing.slug);
         let url = format!("{}/v1/marketplace/listings/{slug}/bundle", self.base_url);
-        let upload: Upload = self.json(self.post(&url), &url, &listing.slug).await?;
+        let resp = self
+            .post(&url)
+            .json(&version)
+            .send()
+            .await
+            .map_err(|e| RegistryError::network(&url, e))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        if let Some(e) = publish_refusal(status, &listing.slug, &listing.version, &url, &body) {
+            return Err(e);
+        }
+        let upload: Upload = serde_json::from_str(&body).map_err(|e| RegistryError::Decode {
+            url: url.clone(),
+            message: e.to_string(),
+        })?;
         if let Some(max) = upload.max_bytes
             && bundle_bytes.len() > max
         {
@@ -594,10 +620,19 @@ impl ProClient {
         );
         let resp = self
             .post(&url)
+            .json(&version)
             .send()
             .await
             .map_err(|e| RegistryError::network(&url, e))?;
         match resp.status().as_u16() {
+            s @ (403 | 409) => Err(publish_refusal(
+                s,
+                &listing.slug,
+                &listing.version,
+                &url,
+                &resp.text().await.unwrap_or_default(),
+            )
+            .expect("403 and 409 are refusals")),
             422 => Err(RegistryError::Bundle(
                 "the registry's security scan rejected this skill (critical finding)".into(),
             )),
@@ -620,12 +655,40 @@ impl ProClient {
     }
 }
 
+/// Why the registry refused a bundle upload, in publishing terms. `None` for
+/// a success status.
+fn publish_refusal(
+    status: u16,
+    slug: &str,
+    version: &str,
+    url: &str,
+    body: &str,
+) -> Option<RegistryError> {
+    match status {
+        200..=299 => None,
+        // The server says which: already published, or not newer.
+        409 => {
+            let detail = match status_error(status, url, body) {
+                RegistryError::Status { message, .. } if !message.is_empty() => message,
+                _ => format!("{slug} {version} is already published"),
+            };
+            Some(RegistryError::Bundle(format!(
+                "{detail}. Raise metadata.version in SKILL.md (or pass --skill-version) and publish again"
+            )))
+        }
+        403 => Some(RegistryError::Unauthorized(format!(
+            "you can't publish '{slug}': another publisher owns that name, or your plan doesn't include publishing. Pick a different name with --slug"
+        ))),
+        _ => Some(status_error(status, url, body)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine as _;
     use ed25519_dalek::{Signer, SigningKey};
-    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ROW: &str = r#"{"slug":"stripe-refunds","name":"Stripe Refunds","description":"d","vertical":"payments","category":"billing","price_cents":1999,"version":"1.2.0","verified":true,"quality":92,"private":false,"eval_score":88,"tarball_s3_key":"x","bundle_sha256":"y"}"#;
@@ -990,8 +1053,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(409))
             .mount(&server)
             .await;
+        // Both bundle calls name the version being published.
         Mock::given(method("POST"))
             .and(path("/v1/marketplace/listings/jq/bundle"))
+            .and(body_json(json!({"version": "1.0.0"})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "upload_url": format!("{}/upload", server.uri()), "key": "k", "version": "1.0.0", "expires_in": 900, "max_bytes": 10485760
             })))
@@ -1004,6 +1069,7 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/v1/marketplace/listings/jq/bundle/confirm"))
+            .and(body_json(json!({"version": "1.0.0"})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "slug": "jq", "version": "1.0.0", "sha256": "ab", "bytes": 10, "scan": "clean"
             })))
@@ -1029,5 +1095,71 @@ mod tests {
             .await
             .unwrap_err();
         assert!(anon.is_auth());
+    }
+
+    #[tokio::test]
+    async fn publish_refusals_say_what_to_do() {
+        let listing = |slug: &str| Listing {
+            slug: slug.into(),
+            name: slug.into(),
+            description: "d".into(),
+            vertical: "general".into(),
+            category: "general".into(),
+            price_cents: 0,
+            version: "1.0.0".into(),
+            private: false,
+        };
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/marketplace/listings"))
+            .respond_with(ResponseTemplate::new(409))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/marketplace/listings/jq/bundle"))
+            .respond_with(
+                ResponseTemplate::new(409).set_body_json(
+                    json!({"error": "jq 1.0.0 is already published; bump the version"}),
+                ),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/marketplace/listings/theirs/bundle"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let c = ProClient::new(server.uri(), Some("t".into()));
+        let err = c
+            .publish(&listing("jq"), bundle())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("jq 1.0.0 is already published"), "{err}");
+        assert!(err.contains("--skill-version"), "{err}");
+        let err = c.publish(&listing("theirs"), bundle()).await.unwrap_err();
+        assert!(
+            err.to_string().contains("another publisher owns that name"),
+            "{err}"
+        );
+
+        // Logged in, but private listings need Enterprise.
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/marketplace/listings"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let private = Listing {
+            private: true,
+            ..listing("jq")
+        };
+        let err = ProClient::new(server.uri(), Some("t".into()))
+            .publish(&private, bundle())
+            .await
+            .unwrap_err();
+        assert!(err.is_auth());
+        assert!(err.to_string().contains("Enterprise plan"), "{err}");
+        assert!(!err.to_string().contains("auth login"), "{err}");
     }
 }

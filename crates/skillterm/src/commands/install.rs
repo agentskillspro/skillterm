@@ -65,13 +65,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         );
     }
 
-    let mut trust = Vec::new();
-    if staged.origin.signed {
-        trust.push(ui::green("signature verified"));
-    }
-    if staged.origin.sha256.is_some() && matches!(staged.origin.kind.as_str(), "index" | "pro") {
-        trust.push("sha256 verified".to_string());
-    }
+    let trust = trust_note(&staged.origin);
     let from = match staged.origin.kind.as_str() {
         "index" => staged.origin.location.clone(),
         "pro" => app
@@ -90,7 +84,7 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             "version": staged.origin.version,
             "source": from,
             "kind": staged.origin.kind,
-            "sha256_verified": staged.origin.sha256.is_some() && matches!(staged.origin.kind.as_str(), "index" | "pro"),
+            "sha256_verified": sha256_verified(&staged.origin),
             "signature_verified": staged.origin.signed,
             "description": skill.metadata.description.trim(),
             "loaded_by": loaded_by(&dest),
@@ -120,6 +114,23 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether the registry gave a digest that the download was checked against.
+pub fn sha256_verified(origin: &skillterm_registry::Origin) -> bool {
+    origin.sha256.is_some() && matches!(origin.kind.as_str(), "index" | "pro")
+}
+
+/// What was verified about a fetched skill, for the line after "Installed".
+pub fn trust_note(origin: &skillterm_registry::Origin) -> Vec<String> {
+    let mut trust = Vec::new();
+    if origin.signed {
+        trust.push(ui::green("signature verified"));
+    }
+    if sha256_verified(origin) {
+        trust.push("sha256 verified".to_string());
+    }
+    trust
 }
 
 /// Resolve and stage any source.

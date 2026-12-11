@@ -80,7 +80,8 @@ fn community_index_search_install_update() {
         .args(["update", "--all"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Updated jq to 1.1.0"));
+        .stdout(predicate::str::contains("Updated jq to 1.1.0"))
+        .stderr(predicate::str::contains("sha256 verified"));
     env.cmd()
         .args(["update", "--all"])
         .assert()
@@ -196,6 +197,12 @@ async fn agentskillspro_search_show_install() {
             predicate::str::contains("AgentSkillsPro Verified")
                 .and(predicate::str::contains("88 / 100")),
         );
+    // The form `search` prints in its `install` field works too.
+    env.cmd()
+        .args(["show", "pro:stripe-refunds", "--registry"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("AgentSkillsPro Verified"));
     env.cmd()
         .args(["install", "pro:stripe-refunds"])
         .assert()

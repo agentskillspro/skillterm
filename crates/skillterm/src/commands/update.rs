@@ -325,7 +325,14 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
             Ok(staged) => {
                 installed::install(&staged.root, &dir, &name, Some(&staged.origin), true)?;
                 updated += 1;
-                results.push(serde_json::json!({"name": name, "action": "updated", "version": staged.origin.version, "path": dir.join(&name).display().to_string()}));
+                results.push(serde_json::json!({
+                    "name": name,
+                    "action": "updated",
+                    "version": staged.origin.version,
+                    "path": dir.join(&name).display().to_string(),
+                    "sha256_verified": super::install::sha256_verified(&staged.origin),
+                    "signature_verified": staged.origin.signed,
+                }));
                 if !json {
                     println!(
                         "{} Updated {name}{} in {}",
@@ -338,6 +345,10 @@ pub async fn run(app: &mut App, o: Opts) -> Result<()> {
                             .unwrap_or_default(),
                         paths::display(&dir)
                     );
+                    let trust = super::install::trust_note(&staged.origin);
+                    if !trust.is_empty() {
+                        ui::note(ui::dim(&format!("  {}", trust.join(", "))));
+                    }
                 }
             }
             Err(e) => {

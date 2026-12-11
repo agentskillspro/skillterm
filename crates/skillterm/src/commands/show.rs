@@ -136,12 +136,22 @@ pub async fn run(app: &App, o: Opts) -> Result<()> {
 }
 
 async fn show_registry(app: &App, o: &Opts) -> Result<()> {
+    // Accept what `search` prints in its `install` field: `pro:slug`, `name@1.2.0`.
+    let names = app.registry_names();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (only, wanted) = match skillterm_registry::source::Source::parse(&o.name, &refs) {
+        Ok(skillterm_registry::source::Source::Registry { registry, name, .. }) => (registry, name),
+        _ => (None, o.name.clone()),
+    };
     let mut last_err = None;
     for reg in app.registries()? {
+        if only.as_deref().is_some_and(|r| r != reg.name()) {
+            continue;
+        }
         match &reg {
             Registry::Index(client) => match client.load().await {
                 Ok(loaded) => {
-                    if let Some(e) = loaded.index.get(&o.name) {
+                    if let Some(e) = loaded.index.get(&wanted) {
                         if crate::ui::json() {
                             let mut v = serde_json::to_value(e)?;
                             v["registry"] = json!(client.name());
@@ -187,7 +197,7 @@ async fn show_registry(app: &App, o: &Opts) -> Result<()> {
                 }
                 Err(e) => last_err = Some(e),
             },
-            Registry::Pro { name, client } => match client.get_skill(&o.name).await {
+            Registry::Pro { name, client } => match client.get_skill(&wanted).await {
                 Ok(row) => {
                     let evals = client.evals(&row.slug).await.ok();
                     if crate::ui::json() {

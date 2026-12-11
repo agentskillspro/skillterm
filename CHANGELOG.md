@@ -20,6 +20,9 @@ friends use your tools correctly the first time.
 - `skillterm setup` installs a bundled skill that teaches your agents to use skillterm; `skillterm guide` prints it.
 - When a sandbox protects every skills folder (Codex keeps `.agents/` read-only), `install`, `generate` and `setup` stage the skill in a temp folder and exit 5 with `use_now` and `finish_with`, so a paid `generate` is never lost or repeated.
 - Plain progress lines instead of spinners when not attached to a terminal.
+- `publish` names the version on every bundle call, so publishing 1.1.0 adds a release instead of replacing 1.0.0, and explains refusals: a version that's already published or not newer (bump `metadata.version`), a name owned by another publisher, or `--private` without the Enterprise plan (instead of suggesting `auth login`).
+- `show --registry` accepts the `registry:name` form that `search` prints (`pro:slug`).
+- `update` reports what it verified (signature, sha256), in text and JSON, like `install`.
 - The bundled agent guide asks agents to run each skillterm command on its own, so pre-approved `skillterm` commands aren't blocked by permission checks on chained commands.
 - An unreachable registry is reported as skipped rather than as a raw DNS error when other registries answered.
 
