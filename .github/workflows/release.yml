@@ -110,7 +110,9 @@ jobs:
           RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          set -uo pipefail
+          # Not -e (GitHub's default): every problem is reported, then the
+          # step decides at the end.
+          set +e -uo pipefail
           level=warning
           [ "$PUBLISH" = true ] && level=error
           problems=0
