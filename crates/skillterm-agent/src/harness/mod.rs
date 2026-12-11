@@ -539,10 +539,24 @@ async fn run_with_input(
     input: String,
     timeout: std::time::Duration,
 ) -> Result<std::process::Output, AgentError> {
-    let mut child = cmd.spawn().map_err(|source| AgentError::Process {
-        program: program.to_string(),
-        source,
-    })?;
+    // "Text file busy": the binary was just written (an upgrade in progress,
+    // or a script another thread is still closing while this one forks).
+    // It clears within milliseconds.
+    let mut attempt = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 10 => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * attempt)).await;
+            }
+            other => {
+                break other.map_err(|source| AgentError::Process {
+                    program: program.to_string(),
+                    source,
+                })?;
+            }
+        }
+    };
     let mut stdin = child.stdin.take().expect("stdin is piped");
     let write = async move {
         // A child may exit without reading everything; that's its call.
