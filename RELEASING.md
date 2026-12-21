@@ -120,7 +120,9 @@ Other one-time steps:
 
 3. **Update `CHANGELOG.md`:** move the `Unreleased` entries under
    `## [0.2.0] - YYYY-MM-DD` and update the compare links at the bottom.
-   The GitHub release notes are taken from this section.
+   The GitHub release notes are taken from this section (GitHub's list of
+   merged PRs and new contributors is appended). Without it the release
+   stops before anything is published.
 
 4. **Dry run locally:**
 
