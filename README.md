@@ -4,7 +4,6 @@
 
 Your agent guesses flags. skillterm reads the tool's real `--help`, man page or docs and writes an [Agent Skill](https://agentskills.io) (`SKILL.md`) that Claude Code, Codex and other agents load automatically, so the next command they run is the right one.
 
-[![crates.io](https://img.shields.io/crates/v/skillterm.svg)](https://crates.io/crates/skillterm)
 [![CI](https://github.com/agentskillspro/skillterm/actions/workflows/ci.yml/badge.svg)](https://github.com/agentskillspro/skillterm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/agentskillspro/skillterm/blob/main/LICENSE)
 
@@ -19,9 +18,11 @@ Your agent guesses flags. skillterm reads the tool's real `--help`, man page or 
 ## Get going in 60 seconds
 
 ```bash
-cargo install skillterm        # or: brew install agentskillspro/tap/skillterm · npx @agentskillspro/skillterm
-skillterm generate kubectl     # write a skill from kubectl's own --help and man page
+brew install agentskillspro/tap/skillterm   # or: cargo install --locked --git https://github.com/agentskillspro/skillterm skillterm
+skillterm generate kubectl                  # write a skill from kubectl's own --help and man page
 ```
+
+skillterm is not on crates.io, npm or the other package registries yet (see [Install](#install)); both commands above build it from source (Homebrew fetches Rust for the build; the `cargo` line needs [Rust](https://rustup.rs)).
 
 That's it. Next time you ask your agent to do something with kubectl, it loads the skill and uses the exact syntax.
 
