@@ -133,6 +133,12 @@ Exit codes are script-friendly: `0` success, `1` error, `2` usage, `3` network, 
 
 ## Install
 
+> **Not published yet.** 0.1.0 has not been tagged, so every option below except
+> Homebrew will work once it is released ([#3](https://github.com/agentskillspro/skillterm/issues/3)).
+> Until then, use `brew install agentskillspro/tap/skillterm` or
+> `cargo install --locked --git https://github.com/agentskillspro/skillterm skillterm`;
+> both build from source.
+
 | Platform | Command |
 |---|---|
 | Any (Rust) | `cargo install skillterm` |
@@ -202,6 +208,8 @@ For documentation you don't trust, prefer an API key or Claude Code.
 ## Privacy
 
 skillterm runs locally and has no telemetry. Documentation is read on your machine and sent only to the LLM you chose. `search` and `install` query the registries you have configured (by default the community registry on GitHub and AgentSkillsPro); remove one with a `[[registries]]` list in config to keep queries elsewhere.
+
+To report a vulnerability, see [SECURITY.md](https://github.com/agentskillspro/skillterm/blob/main/SECURITY.md).
 
 ## Contributing
 

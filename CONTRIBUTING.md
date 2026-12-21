@@ -65,4 +65,4 @@ and the [Open Source Mentorship Programme](https://github.com/agentskillspro/.gi
 Every PR gets a maintainer review, and contributors are credited in the release
 notes.
 
-Please report security problems privately through the Security tab ("Report a vulnerability"), not in an issue.
+Please report security problems privately through the Security tab ("Report a vulnerability"), not in an issue. [SECURITY.md](SECURITY.md) has the scope and what to expect.

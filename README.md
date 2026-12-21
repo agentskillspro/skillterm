@@ -209,6 +209,8 @@ For documentation you don't trust, prefer an API key or Claude Code.
 
 skillterm runs locally and has no telemetry. Documentation is read on your machine and sent only to the LLM you chose. `search` and `install` query the registries you have configured (by default the community registry on GitHub and AgentSkillsPro); remove one with a `[[registries]]` list in config to keep queries elsewhere.
 
+To report a vulnerability, see [SECURITY.md](https://github.com/agentskillspro/skillterm/blob/main/SECURITY.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/agentskillspro/skillterm/blob/main/CONTRIBUTING.md). Share skills by opening a pull request on the [community registry](https://github.com/agentskillspro/skillterm-registry).
