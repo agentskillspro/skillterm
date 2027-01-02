@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `skillterm index --check` detects a missing or stale team registry index without rewriting it. Use `--json` to list added, removed and changed skills.
+
 ## [0.1.0] - Unreleased
 
 First public release. skillterm makes your coding agent fluent in any CLI: it
