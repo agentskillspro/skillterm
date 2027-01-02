@@ -1,7 +1,8 @@
 //! `skillterm index`: turn a folder of skills into a registry anyone can
 //! search and install from (a private team registry is just a folder or repo).
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -22,6 +23,10 @@ pub struct Opts {
     /// URL the skill files are served from [default: next to index.json]
     #[arg(long, value_name = "URL")]
     pub base_url: Option<String>,
+
+    /// Check that index.json is current without writing it
+    #[arg(long)]
+    pub check: bool,
 }
 
 pub fn run(o: Opts) -> Result<()> {
@@ -76,6 +81,9 @@ pub fn run(o: Opts) -> Result<()> {
     let out = dir.join("index.json");
     let mut bytes = serde_json::to_vec_pretty(&index)?;
     bytes.push(b'\n');
+    if o.check {
+        return check(&out, &index, &bytes);
+    }
     std::fs::write(&out, bytes)?;
     let abs = std::fs::canonicalize(&out).unwrap_or(out.clone());
     if ui::json() {
@@ -102,6 +110,70 @@ pub fn run(o: Opts) -> Result<()> {
         println!("  name = \"{}\"", index.name);
         println!("  kind = \"index\"");
         println!("  url = \"{}\"", abs.display());
+    }
+    Ok(())
+}
+
+fn check(out: &Path, index: &Index, expected: &[u8]) -> Result<()> {
+    let saved = match std::fs::read(out) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("reading {}", paths::display(out))),
+    };
+    // Bytes decide the result. Parsing a stale index only explains the difference.
+    let up_to_date = saved.as_deref() == Some(expected);
+    let old = match saved.as_deref() {
+        None => Some(Index::default()),
+        Some(_) if up_to_date => None,
+        Some(bytes) => serde_json::from_slice::<Index>(bytes).ok(),
+    };
+    let mut added = Vec::new();
+    let mut changed = Vec::new();
+    let mut remaining = BTreeMap::new();
+    if let Some(previous) = &old {
+        for entry in &previous.skills {
+            remaining.insert(entry.name.as_str(), entry);
+        }
+        for entry in &index.skills {
+            let name = entry.name.as_str();
+            match remaining.remove(name) {
+                None => added.push(name),
+                Some(before) if before != entry => changed.push(name),
+                _ => {}
+            }
+        }
+    }
+    let removed: Vec<_> = remaining.into_keys().collect();
+
+    if ui::json() {
+        let abs = out.canonicalize().or_else(|_| std::path::absolute(out))?;
+        ui::print_json(&serde_json::json!({
+            "index": abs.display().to_string(),
+            "up_to_date": up_to_date,
+            "added": added,
+            "removed": removed,
+            "changed": changed,
+        }));
+    } else if up_to_date {
+        println!("{} {} is up to date", ui::green("✓"), paths::display(out));
+    } else {
+        let reason = if saved.is_none() {
+            "is missing"
+        } else if old.is_none() {
+            "is invalid"
+        } else {
+            "is out of date"
+        };
+        eprintln!("{} {} {reason}", ui::red("✗"), paths::display(out));
+        for (label, names) in [("added", added), ("removed", removed), ("changed", changed)] {
+            if !names.is_empty() {
+                eprintln!("  {label}: {}", names.join(", "));
+            }
+        }
+    }
+
+    if !up_to_date {
+        return Err(crate::Reported(crate::exit::ERROR).into());
     }
     Ok(())
 }

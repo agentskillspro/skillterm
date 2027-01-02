@@ -86,6 +86,14 @@ Registry installs are checked against their SHA-256 before anything reaches your
 skillterm index ~/work/team-skills       # any folder with skills/<name>/SKILL.md
 ```
 
+If you commit `index.json`, run this from the registry root in CI.
+
+```sh
+skillterm index --check
+```
+
+The check writes nothing and exits 1 if the index is missing or stale. Add `--json` for the added, removed and changed skill names. To fix a stale index, run `skillterm index` locally and commit the result. Use the same `--name` and `--base-url` options for both commands.
+
 Point everyone's config at the `index.json` it writes (a shared folder, or a private repo's raw URL with `token_env`; see [Configuration](#configuration-optional)), and `skillterm search` / `install` include your team's skills.
 
 **Keep skills current**
@@ -126,7 +134,7 @@ skillterm is built to be driven by agents:
 | `skillterm setup` | Your coding agents learn to use skillterm themselves |
 | `skillterm doctor` | A checkup of your LLM, skills folders, registries and shell |
 | `skillterm config show\|set\|get` | Pin a provider, model or skills folder |
-| `skillterm index [dir]` | A private team registry from a folder of skills |
+| `skillterm index [dir]` | Build a team registry or verify it with `--check` |
 | `skillterm publish` | Share a skill with the community registry or AgentSkillsPro |
 | `skillterm auth login` | Optional: paid skills and publishing on AgentSkillsPro |
 

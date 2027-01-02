@@ -446,6 +446,89 @@ fn team_registry_from_a_folder() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("must match"));
+    env.cmd()
+        .args(["index", "--check"])
+        .arg(team.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("must match"));
+}
+
+#[test]
+fn index_check_is_read_only_even_when_stale() {
+    let env = Env::new();
+    let team = tempfile::tempdir().unwrap();
+    let skills = team.path().join("skills");
+    let file = team.path().join("index.json");
+    write_skill(&skills, "deployctl", "deployctl ship");
+    let check = |code| {
+        let out = env
+            .cmd()
+            .current_dir(team.path())
+            .args(["index", "--check", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        // CI must be able to parse the entire output, including on exit 1.
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+
+    let missing = check(1);
+    assert_eq!(missing["up_to_date"], false);
+    assert_eq!(missing["added"], serde_json::json!(["deployctl"]));
+    assert!(!file.exists());
+
+    env.cmd().arg("index").arg(team.path()).assert().success();
+    let original = std::fs::read(&file).unwrap();
+    assert_eq!(check(0)["up_to_date"], true);
+
+    write_skill(&skills, "deployctl", "deployctl ship --dry-run");
+    for _ in 0..2 {
+        assert_eq!(
+            check(1),
+            serde_json::json!({
+                "index": file.canonicalize().unwrap(),
+                "up_to_date": false,
+                "added": [],
+                "removed": [],
+                "changed": ["deployctl"],
+            })
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+
+    env.cmd().arg("index").arg(team.path()).assert().success();
+    assert_eq!(check(0)["up_to_date"], true);
+    write_skill(&skills, "logs", "logs tail");
+    assert_eq!(check(1)["added"], serde_json::json!(["logs"]));
+    std::fs::remove_dir_all(skills.join("deployctl")).unwrap();
+    assert_eq!(check(1)["removed"], serde_json::json!(["deployctl"]));
+    env.cmd()
+        .args(["index", "--check"])
+        .arg(team.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("logs").and(predicate::str::contains("deployctl")));
+}
+
+#[test]
+fn index_check_compares_the_exact_bytes() {
+    let env = Env::new();
+    let team = tempfile::tempdir().unwrap();
+    write_skill(&team.path().join("skills"), "logs", "logs tail");
+    env.cmd().arg("index").arg(team.path()).assert().success();
+
+    let file = team.path().join("index.json");
+    let mut bytes = std::fs::read(&file).unwrap();
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    std::fs::write(&file, &bytes).unwrap();
+    env.cmd()
+        .args(["index", "--check"])
+        .arg(team.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("index.json"));
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
 }
 
 #[test]
